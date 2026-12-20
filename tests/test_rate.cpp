@@ -38,6 +38,13 @@ int main() {
     h.record_corrected(5, 10);   // aralıktan kısa: tek kayıt
     CHECK(h.count() == 11);
 
+    // 4) Geçersiz hız / sıfır adet kenar durumları + overhead metadata aktarımı.
+    lat::Overhead ov{7, 10, 20};
+    auto r_bad = lat::run_at_rate("bad", 0.0, 100, [] {}, conv, ov);
+    CHECK(r_bad.service->count() == 0 && r_bad.overhead_ticks == 7);
+    auto r_zero = lat::run_at_rate("zero", 1000.0, 0, [] {}, conv, ov);
+    CHECK(r_zero.service->count() == 0 && r_zero.response->count() == 0);
+
     if (failures == 0) std::printf("OK: rate testleri geçti\n");
     return failures == 0 ? 0 : 1;
 }

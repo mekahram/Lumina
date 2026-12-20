@@ -42,30 +42,48 @@ function(lat_enable_instrumentation target)
   target_link_libraries(${target} PRIVATE lat_instrument)
 endfunction()
 
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(LAT_IS_TOP_LEVEL ON)
+else()
+  set(LAT_IS_TOP_LEVEL OFF)
+endif()
+option(LAT_BUILD_EXAMPLES "Build lat example binaries" ${LAT_IS_TOP_LEVEL})
+option(LAT_BUILD_TESTS "Build lat unit tests" ${LAT_IS_TOP_LEVEL})
+
 # --- Örnekler -------------------------------------------------------------
-foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo)
-  add_executable(${ex} examples/${ex}.cpp)
-  target_link_libraries(${ex} PRIVATE lat)
-endforeach()
+if(LAT_BUILD_EXAMPLES)
+  foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo)
+    add_executable(${ex} examples/${ex}.cpp)
+    target_link_libraries(${ex} PRIVATE lat)
+  endforeach()
 
-# Aynı kod, iki mod:
-add_executable(profile_demo_scope examples/profile_demo.cpp)
-target_link_libraries(profile_demo_scope PRIVATE lat)
+  # Aynı kod, iki mod:
+  add_executable(profile_demo_scope examples/profile_demo.cpp)
+  target_link_libraries(profile_demo_scope PRIVATE lat)
 
-add_executable(profile_demo_instr examples/profile_demo.cpp)
-target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
-lat_enable_instrumentation(profile_demo_instr)
+  add_executable(profile_demo_instr examples/profile_demo.cpp)
+  target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
+  lat_enable_instrumentation(profile_demo_instr)
+endif()
 
 # --- Testler --------------------------------------------------------------
-enable_testing()
-foreach(t clock histogram overhead scope export bench rate)
-  add_executable(test_${t} tests/test_${t}.cpp)
-  target_link_libraries(test_${t} PRIVATE lat)
-  add_test(NAME ${t} COMMAND test_${t})
-endforeach()
+if(LAT_BUILD_TESTS)
+  enable_testing()
+  foreach(t clock histogram overhead scope export bench rate)
+    add_executable(test_${t} tests/test_${t}.cpp)
+    target_link_libraries(test_${t} PRIVATE lat)
+    add_test(NAME ${t} COMMAND test_${t})
+  endforeach()
 
-# Clock testinin chrono arka ucuyla çalışan kopyası (yedek yol da test edilsin).
-add_executable(test_clock_chrono tests/test_clock.cpp)
-target_link_libraries(test_clock_chrono PRIVATE lat)
-target_compile_definitions(test_clock_chrono PRIVATE LAT_FORCE_CHRONO)
-add_test(NAME clock_chrono COMMAND test_clock_chrono)
+  # Clock testinin chrono arka ucuyla çalışan kopyası (yedek yol da test edilsin).
+  add_executable(test_clock_chrono tests/test_clock.cpp)
+  target_link_libraries(test_clock_chrono PRIVATE lat)
+  target_compile_definitions(test_clock_chrono PRIVATE LAT_FORCE_CHRONO)
+  add_test(NAME clock_chrono COMMAND test_clock_chrono)
+
+  # Mod B (-finstrument-functions) testi.
+  add_executable(test_instrument tests/test_instrument.cpp)
+  target_link_libraries(test_instrument PRIVATE lat)
+  lat_enable_instrumentation(test_instrument)
+  add_test(NAME instrument COMMAND test_instrument)
+endif()

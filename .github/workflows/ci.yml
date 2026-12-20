@@ -32,3 +32,5 @@ jobs:
           ./build/clock_demo
           ./build/bench_demo
           ./build/batch_demo
+          ./build/profile_demo_scope
+          ./build/profile_demo_instr

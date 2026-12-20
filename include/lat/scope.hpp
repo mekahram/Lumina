@@ -113,6 +113,18 @@ inline Histogram<>& scope_hist(int slot) {
     return *h;
 }
 
+struct ScopeTiming {
+    TickConverter conv;
+    Overhead ov;
+};
+
+// Kalibrasyon ve saat vergisi ilk rapor/kayıt çağrısında bir kez ölçülür;
+// böylece profile_report() ve profile_save() aynı baz değerleri kullanır.
+inline const ScopeTiming& scope_timing() {
+    static const ScopeTiming t{calibrate(), measure_overhead()};
+    return t;
+}
+
 }  // namespace detail
 
 class ScopeTimer {
@@ -130,12 +142,10 @@ private:
     ticks_t t0_;
 };
 
-// Tüm thread'lerin ölçümlerini birleştirip tablo basar. Saat vergisini
-// burada ölçüp düşer (kalibrasyon ~0.3 s sürer). LAT_OUTPUT ortam değişkeni
-// verilmişse sonuçları ayrıca dosyaya yazar.
-inline void profile_report(std::FILE* out = stdout) {
-    auto conv = calibrate();
-    auto ov = measure_overhead();
+// Tüm thread'lerin ölçümlerini birleştirip tablo basar. LAT_OUTPUT ortam
+// değişkeni verilmişse sonuçları ayrıca dosyaya yazar.
+inline void profile_report(const TickConverter& conv, const Overhead& ov,
+                           std::FILE* out = stdout) {
     auto entries = detail::ScopeRegistry::get().collect();
     std::fprintf(out, "\n== lat profil (LAT_SCOPE) | saat: %s, %.3f GHz ==\n", Clock::name, conv.ghz());
     print_profile(entries, conv, ov.min, out);
@@ -143,13 +153,21 @@ inline void profile_report(std::FILE* out = stdout) {
                            ProfileMeta{"scope", Clock::name, conv.ghz(), conv.to_ns(ov.min)});
 }
 
+inline void profile_report(std::FILE* out = stdout) {
+    const auto& t = detail::scope_timing();
+    profile_report(t.conv, t.ov, out);
+}
+
 // Sonuçları doğrudan dosyaya yaz (.json ya da .csv). Tablo basmaz.
-inline bool profile_save(const std::string& path) {
-    auto conv = calibrate();
-    auto ov = measure_overhead();
+inline bool profile_save(const std::string& path, const TickConverter& conv, const Overhead& ov) {
     auto entries = detail::ScopeRegistry::get().collect();
     return write_profile(entries, conv, ov.min,
                          ProfileMeta{"scope", Clock::name, conv.ghz(), conv.to_ns(ov.min)}, path);
+}
+
+inline bool profile_save(const std::string& path) {
+    const auto& t = detail::scope_timing();
+    return profile_save(path, t.conv, t.ov);
 }
 
 // Warm-up sonrası ölçümleri sıfırlamak için.
@@ -164,6 +182,8 @@ inline void profile_reset() { detail::ScopeRegistry::get().reset(); }
   #define LAT_SCOPE(name) ((void)0)
   #define LAT_FUNCTION() ((void)0)
 #else
+  // Not: `name` derleme zamanında sabit bir string literali olmalı; slot
+  // satır başına `static const int` ile ilk geçişte bir kez çözümlenir.
   #define LAT_SCOPE(name)                                                                  \
       static const int LAT_CONCAT(lat_slot_, __LINE__) =                                  \
           ::lat::detail::ScopeRegistry::get().slot_for(name);                              \

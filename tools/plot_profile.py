@@ -17,6 +17,8 @@ import math
 def percentile_curve(buckets):
     """[[üst_sınır_ns, adet], ...] -> (x = 1/(1-p), y = ns) noktaları."""
     total = sum(c for _, c in buckets)
+    if total == 0:
+        return [], []
     xs, ys, seen = [], [], 0
     for upper, count in buckets:
         seen += count
@@ -42,6 +44,7 @@ def main():
 
     fig, ax = plt.subplots(figsize=(10, 6))
     max_x = 10
+    plotted = 0
     for path in args.files:
         with open(path) as f:
             data = json.load(f)
@@ -49,9 +52,15 @@ def main():
         for e in data["entries"]:
             if args.only and not any(s in e["name"] for s in args.only):
                 continue
-            xs, ys = percentile_curve(e["buckets"])
+            xs, ys = percentile_curve(e.get("buckets", []))
+            if not xs:
+                continue
             max_x = max(max_x, xs[-1])
             ax.plot(xs, ys, label=f"{prefix}{e['name']}  (n={e['calls']:,})", linewidth=1.6)
+            plotted += 1
+
+    if plotted == 0:
+        raise SystemExit("hata: cizilecek bos olmayan veri bulunamadi")
 
     ax.set_xscale("log")
     ax.set_yscale("log")

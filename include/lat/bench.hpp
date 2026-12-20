@@ -122,8 +122,15 @@ public:
             int cpu0 = current_cpu();
             ticks_t t0 = Clock::start();
             for (long k = 0; k < batch; ++k) fn();
+#if defined(LAT_CLOCK_X86) && defined(__linux__)
+            // rdtscp hem zamanı hem çekirdek kimliğini tek komutta verir.
+            unsigned aux1 = 0;
+            ticks_t t1 = Clock::stop(aux1);
+            int cpu1 = static_cast<int>(aux1 & 0xFFF);
+#else
             ticks_t t1 = Clock::stop();
             int cpu1 = current_cpu();
+#endif
             if (cpu0 != cpu1) {
                 ++r.migrated;
                 if (opt_.discard_migrated) continue;

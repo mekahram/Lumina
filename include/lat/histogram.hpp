@@ -55,6 +55,7 @@ public:
     void record(std::uint64_t v) noexcept { record_n(v, 1); }
 
     void record_n(std::uint64_t v, std::uint64_t n) noexcept {
+        if (n == 0) return;
         counts_[index_of(v)] += n;
         count_ += n;
         sum_ += v * n;            // ortalama için (taşma: ~584 yıl ns; dert değil)

@@ -35,8 +35,23 @@ int main() {
     CHECK(j.find("\"calls\": 1000") != std::string::npos);
     CHECK(j.find("\"buckets\": [[") != std::string::npos);
 
+    // Vergi altında kalan birden çok kova JSON'da tek [0.00, toplam] girişinde birleşmeli.
+    std::vector<lat::ProfileEntry> entries;
+    auto h = std::make_unique<lat::Histogram<>>();
+    h->record(2);
+    h->record(5);
+    h->record(8);
+    h->record(20);
+    entries.push_back({"clamped", std::move(h)});
+    const std::string json2 = "lat_test_clamp.json";
+    CHECK(lat::write_profile_json(entries, lat::TickConverter(1.0), 10,
+                                  lat::ProfileMeta{"test", "mock", 1.0, 10.0}, json2.c_str()));
+    std::string j2 = slurp(json2);
+    CHECK(j2.find("\"buckets\": [[0.00, 3], [10.00, 1]]") != std::string::npos);
+
     std::remove(csv.c_str());
     std::remove(json.c_str());
+    std::remove(json2.c_str());
     if (failures == 0) std::printf("OK: export testleri geçti\n");
     return failures == 0 ? 0 : 1;
 }

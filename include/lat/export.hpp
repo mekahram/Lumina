@@ -66,7 +66,7 @@ inline std::string json_escape(const std::string& s) {
 
 // CSV: virgül ya da tırnak içeren isimleri (ör. "f(int, int)") tırnakla.
 inline std::string csv_escape(const std::string& s) {
-    if (s.find_first_of(",\"\n") == std::string::npos) return s;
+    if (s.find_first_of(",\"\n\r") == std::string::npos) return s;
     std::string out = "\"";
     for (char c : s) { if (c == '"') out += '"'; out += c; }
     return out + "\"";
@@ -105,8 +105,8 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
     std::fprintf(f,
                  "{\n  \"mode\": \"%s\",\n  \"clock\": \"%s\",\n  \"ghz\": %.4f,\n"
                  "  \"overhead_ns\": %.2f,\n  \"hook_tax_ns\": %.2f,\n  \"entries\": [",
-                 meta.mode, detail::json_escape(meta.clock).c_str(), meta.ghz, meta.overhead_ns,
-                 meta.hook_tax_ns);
+                 detail::json_escape(meta.mode).c_str(), detail::json_escape(meta.clock).c_str(),
+                 meta.ghz, meta.overhead_ns, meta.hook_tax_ns);
     bool first = true;
     for (const auto& e : entries) {
         const auto& h = *e.hist;
@@ -126,16 +126,31 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
             pfirst = false;
         }
         // Kovalar: [kovanın üst sınırı (ns), adet]. Sadece boş olmayanlar.
-        // Bu ham dağılımdan istediğin yüzdeliği / histogram grafiğini çizebilirsin.
+        // Vergi düşülünce 0 ns'ye kırpılan kovalar tek [0.00, toplam] girişinde birleşir.
         std::fprintf(f, "},\n      \"buckets\": [");
         bool bfirst = true;
+        std::uint64_t zero_count = 0;
         for (std::size_t i = 0; i < Histogram<>::kBucketCount; ++i) {
             std::uint64_t c = h.count_at_index(i);
             if (!c) continue;
+            std::uint64_t hi = Histogram<>::highest_of(i);
+            if (hi <= ov) {
+                zero_count += c;
+                continue;
+            }
+            if (zero_count) {
+                std::fprintf(f, "[0.00, %llu]", static_cast<unsigned long long>(zero_count));
+                zero_count = 0;
+                bfirst = false;
+            }
             std::fprintf(f, "%s[%.2f, %llu]", bfirst ? "" : ", ",
-                         detail::fixed_ns(Histogram<>::highest_of(i), conv, ov),
+                         detail::fixed_ns(hi, conv, ov),
                          static_cast<unsigned long long>(c));
             bfirst = false;
+        }
+        if (zero_count) {
+            std::fprintf(f, "%s[0.00, %llu]", bfirst ? "" : ", ",
+                         static_cast<unsigned long long>(zero_count));
         }
         std::fprintf(f, "]\n    }");
     }

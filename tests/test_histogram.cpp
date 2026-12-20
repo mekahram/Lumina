@@ -81,9 +81,11 @@ int main() {
     CHECK(a->count() == h->count());
     for (double p : {50.0, 99.0, 99.99}) CHECK(a->percentile(p) == h->percentile(p));
 
-    // 6) Boş histogram çökmemeli.
+    // 6) Boş histogram ve record_n(v, 0) çökmemeli / min-max'ı bozmamalı.
     H empty;
     CHECK(empty.count() == 0 && empty.percentile(99) == 0 && empty.min() == 0);
+    empty.record_n(42, 0);
+    CHECK(empty.count() == 0 && empty.min() == 0 && empty.max() == 0);
 
     if (failures == 0)
         std::printf("OK: histogram testleri geçti (%zu kova, %.1f KB, max hata %.2f%%)\n",

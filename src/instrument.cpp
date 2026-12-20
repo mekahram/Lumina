@@ -25,6 +25,7 @@
 
 #include <cxxabi.h>
 #include <dlfcn.h>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -62,7 +63,6 @@ struct ThreadState {
 struct Global {
     std::mutex mu;
     std::vector<ThreadState*> threads;
-    bool disabled = false;
 };
 
 // Kasıtlı sızıntı: program kapanırken bile kancalar çağrılabilir.
@@ -70,6 +70,9 @@ LAT_NO_INSTR Global& global() {
     static Global* g = new Global;
     return *g;
 }
+
+std::atomic<bool> g_disabled{false};
+std::atomic<bool> g_reported{false};
 
 thread_local ThreadState* t_state = nullptr;
 // Yeniden giriş koruması: kanca içindeyken (ör. ilk kayıtta new çağırırken)
@@ -131,7 +134,7 @@ extern "C" {
 // yüzden saat okumaları da t_busy=true iken yapılıyor; aksi halde kanca
 // kendini sonsuza kadar çağırabilirdi.
 LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
-    if (t_busy) return;
+    if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
     ThreadState* s = state();
     int d = s->depth++;
@@ -143,7 +146,7 @@ LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
 }
 
 LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
-    if (t_busy) return;
+    if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
     lat::ticks_t t1 = lat::Clock::stop();      // saat EN ÖNCE okunur
     ThreadState* s = state();
@@ -164,21 +167,38 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
 namespace lat {
 
 LAT_NO_INSTR void instrument_report(std::FILE* out) {
+    if (g_reported.exchange(true, std::memory_order_acq_rel)) return;
     Global& g = global();
-    if (g.disabled) return;
 
-    // Kanca vergisi: boş bir enter+exit çiftinin süresi. Bu, ölçülen her
-    // fonksiyona bir kez, EBEVEYNİNE ise her alt çağrı başına bir kez eklenir.
-    constexpr int kTaxIters = 200000;
+    // Kanca vergisi: boş bir enter+exit çiftinin DIŞTAN ölçülen toplam süresi
+    // (stack, saat okumaları, lookup ve histogram kaydı dahil). Her alt çağrı
+    // ebeveynine bu kadar vergi ekler.
+    t_busy = true;  // dış yardımcı çağrılar kancaya takılmasın
+    auto tax_hist = std::make_unique<Histogram<>>();
     void* dummy = &g_dummy_fn;
-    for (int i = 0; i < kTaxIters; ++i) {
+    constexpr int kTaxWarmup = 10000;
+    constexpr int kTaxIters = 200000;
+    t_busy = false;
+    for (int i = 0; i < kTaxWarmup; ++i) {
         __cyg_profile_func_enter(dummy, nullptr);
         __cyg_profile_func_exit(dummy, nullptr);
     }
+    for (int i = 0; i < kTaxIters; ++i) {
+        t_busy = true;
+        ticks_t a = Clock::start();
+        t_busy = false;
+        __cyg_profile_func_enter(dummy, nullptr);
+        __cyg_profile_func_exit(dummy, nullptr);
+        t_busy = true;
+        ticks_t b = Clock::stop();
+        tax_hist->record(b > a ? b - a : 0);
+    }
 
     t_busy = true;  // rapor kodunun kendisi ölçülmesin
+    g_disabled.store(true, std::memory_order_release);
     auto conv = calibrate();
     auto ov = measure_overhead();
+    double tax_ns = conv.to_ns(ov.correct(tax_hist->percentile(50)));
 
     std::lock_guard<std::mutex> lk(g.mu);
     std::unordered_map<void*, std::unique_ptr<Histogram<>>> merged;
@@ -192,12 +212,7 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
             m->merge(*slot.hist);
         }
     }
-
-    double tax_ns = 0;
-    if (auto it = merged.find(dummy); it != merged.end()) {
-        tax_ns = conv.to_ns(it->second->percentile(50));  // kancanın içindeki ölçüm
-        merged.erase(it);
-    }
+    merged.erase(dummy);
 
     std::vector<ProfileEntry> entries;
     for (auto& [fn, h] : merged) entries.push_back({symbol_name(fn), std::move(h)});
@@ -211,7 +226,6 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
                            ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
     if (dropped) std::fprintf(out, "(%llu olcum atlandi: derinlik/tablo limiti)\n",
                               static_cast<unsigned long long>(dropped));
-    g.disabled = true;  // bir kez raporla
     t_busy = false;
 }
 

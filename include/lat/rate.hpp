@@ -33,6 +33,7 @@ struct RateResult {
     double target_per_sec = 0;
     double achieved_per_sec = 0;            // hedefe ulaşılamadıysa sistem doymuştur
     ticks_t max_lag = 0;                    // en büyük gecikme (planlanandan sonra başlama)
+    ticks_t overhead_ticks = 0;             // ölçümlerden düşülen saat vergisi
 };
 
 // fn'i saniyede `per_sec` kez, toplam `count` kez çalıştırır.
@@ -42,7 +43,8 @@ template <class F>
 RateResult run_at_rate(std::string name, double per_sec, long count, F&& fn,
                        const TickConverter& conv, const Overhead& ov = {}) {
     RateResult r{std::move(name), std::make_unique<Histogram<>>(), std::make_unique<Histogram<>>(),
-                 per_sec, 0, 0};
+                 per_sec, 0, 0, ov.min};
+    if (per_sec <= 0.0 || count <= 0) return r;
     const double interval_ticks = conv.ticks_per_ns() * 1e9 / per_sec;
 
     const ticks_t t0 = Clock::start();
@@ -56,10 +58,10 @@ RateResult run_at_rate(std::string name, double per_sec, long count, F&& fn,
 
         fn();
         end = Clock::stop();
-        r.service->record(ov.correct(end - now));
-        r.response->record(ov.correct(end - intended));
+        r.service->record(ov.correct(end > now ? end - now : 0));
+        r.response->record(ov.correct(end > intended ? end - intended : 0));
     }
-    double secs = conv.to_ns(end - t0) / 1e9;
+    double secs = conv.to_ns(end > t0 ? end - t0 : 0) / 1e9;
     r.achieved_per_sec = secs > 0 ? static_cast<double>(count) / secs : 0;
     return r;
 }
@@ -75,7 +77,8 @@ inline void report_rate(const RateResult& r, const TickConverter& conv, std::FIL
     std::vector<ProfileEntry> entries;
     entries.push_back({r.name + " / service", std::make_unique<Histogram<>>(*r.service)});
     entries.push_back({r.name + " / response", std::make_unique<Histogram<>>(*r.response)});
-    write_profile_from_env(entries, conv, 0, ProfileMeta{"rate", Clock::name, conv.ghz(), 0.0});
+    write_profile_from_env(entries, conv, 0,
+                           ProfileMeta{"rate", Clock::name, conv.ghz(), conv.to_ns(r.overhead_ticks)});
 }
 
 }  // namespace lat

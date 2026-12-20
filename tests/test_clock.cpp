@@ -33,8 +33,10 @@ int main() {
     std::printf("20ms bekleme -> %.3f ms ölçüldü\n", ns / 1e6);
     CHECK(std::fabs(ns - 20e6) / 20e6 < 0.02);
 
-    // 4) to_ns / from_ns tutarlı olmalı.
+    // 4) to_ns / from_ns tutarlı olmalı ve negatif/sıfır kenar durumlarda güvenli kalmalı.
     CHECK(std::llabs(static_cast<long long>(conv.from_ns(conv.to_ns(lat::ticks_t{1000000}))) - 1000000) <= 1);
+    CHECK(conv.from_ns(-5.0) == 0);
+    CHECK(lat::TickConverter(0.0).to_ns(lat::ticks_t{10}) == 0.0);
 
     if (failures == 0) std::printf("OK: tüm clock testleri geçti (%s)\n", lat::Clock::name);
     return failures == 0 ? 0 : 1;

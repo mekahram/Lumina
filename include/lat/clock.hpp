@@ -124,11 +124,14 @@ struct Clock {
 class TickConverter {
 public:
     explicit TickConverter(double ticks_per_ns) noexcept
-        : ticks_per_ns_(ticks_per_ns), ns_per_tick_(1.0 / ticks_per_ns) {}
+        : ticks_per_ns_(ticks_per_ns),
+          ns_per_tick_(ticks_per_ns > 0.0 ? 1.0 / ticks_per_ns : 0.0) {}
 
     double to_ns(ticks_t ticks) const noexcept { return static_cast<double>(ticks) * ns_per_tick_; }
     double to_ns(double ticks) const noexcept { return ticks * ns_per_tick_; }
-    ticks_t from_ns(double ns) const noexcept { return static_cast<ticks_t>(ns * ticks_per_ns_); }
+    ticks_t from_ns(double ns) const noexcept {
+        return ns > 0.0 ? static_cast<ticks_t>(ns * ticks_per_ns_) : 0;
+    }
 
     double ticks_per_ns() const noexcept { return ticks_per_ns_; }
     double ghz() const noexcept { return ticks_per_ns_; }  // tick/ns == GHz
@@ -155,6 +158,7 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
 
     using sc = std::chrono::steady_clock;
     double results[16];
+    if (duration < std::chrono::milliseconds(1)) duration = std::chrono::milliseconds(1);
     if (rounds < 1) rounds = 1;
     if (rounds > 16) rounds = 16;
 
@@ -168,7 +172,8 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
         ticks_t c1 = Clock::stop();
         double dns = static_cast<double>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
-        results[r] = static_cast<double>(c1 - c0) / dns;
+        double dt = c1 >= c0 ? static_cast<double>(c1 - c0) : 0.0;
+        results[r] = dns > 0.0 ? dt / dns : 0.0;
     }
     // küçük dizi için basit insertion sort + medyan
     for (int i = 1; i < rounds; ++i)
