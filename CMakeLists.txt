@@ -39,7 +39,7 @@ function(lat_enable_instrumentation target)
 endfunction()
 
 # --- Örnekler -------------------------------------------------------------
-foreach(ex clock_demo histogram_demo overhead_demo)
+foreach(ex clock_demo histogram_demo overhead_demo bench_demo)
   add_executable(${ex} examples/${ex}.cpp)
   target_link_libraries(${ex} PRIVATE lat)
 endforeach()
@@ -54,7 +54,7 @@ lat_enable_instrumentation(profile_demo_instr)
 
 # --- Testler --------------------------------------------------------------
 enable_testing()
-foreach(t clock histogram overhead scope export)
+foreach(t clock histogram overhead scope export bench)
   add_executable(test_${t} tests/test_${t}.cpp)
   target_link_libraries(test_${t} PRIVATE lat)
   add_test(NAME ${t} COMMAND test_${t})

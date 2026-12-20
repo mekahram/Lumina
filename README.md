@@ -7,7 +7,7 @@ Header-only. Adım adım birlikte geliştiriyoruz.
 2. **Histogram** — sabit bellekli (HdrHistogram benzeri), sıcak yolda `new` yok; p50/p99/p99.9/p99.99/max  ✅
 3. **Overhead** — ölçüm maliyetini ölç ve raporla (istersen çıkar)  ✅
 4. **İki ölçüm modu** — `LAT_SCOPE("isim")` (hassas, işaretlediğin yerler) ve `-finstrument-functions` (kodu değiştirmeden keşif haritası)  ✅
-5. **Benchmark runner** — warm-up, `DoNotOptimize` / `ClobberMemory`, CPU pinning, aux core-id kontrolü
+5. **Benchmark runner** — warm-up, `do_not_optimize` / `clobber_memory`, CPU pinning, çekirdek değişimi kontrolü  ✅
 6. **Coordinated omission** — sabit hızlı (rate) yük üretip "olması gereken başlangıç"tan ölçmek
 7. Raporlama (tablo / CSV), örnekler, testler
 
@@ -25,7 +25,9 @@ for (...) {
 lat::report(h, conv);                      // p50 p99 p99.9 p99.99 max (ns)
 
 // ya da hepsini yapan runner:
-lat::bench("map lookup", [&]{ lat::do_not_optimize(m.find(k)); });
+lat::Bench b;                                // kalibrasyon + vergi ölçümü
+b.run("map lookup", [&]{ lat::do_not_optimize(m.find(k)); });
+b.report();
 ```
 
 ## İki ölçüm modu
