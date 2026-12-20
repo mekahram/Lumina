@@ -10,11 +10,12 @@
 // işletim sisteminden de izole edilir (isolcpus, nohz_full — ileride).
 //
 // Platform farkı:
-//   Linux : pthread_setaffinity_np ile gerçek sabitleme.
-//   macOS : sabitleme API'si YOK. Sadece "affinity tag" ipucu var ve Apple
-//           Silicon'da o da yok sayılır. Ayrıca P (performans) ve E (verimlilik)
-//           çekirdekleri var: QoS ile "beni P çekirdeğinde tut" denebilir.
-//   diğer : desteklenmiyor, false döner.
+//   Linux   : pthread_setaffinity_np ile gerçek sabitleme.
+//   VxWorks : SMP çekirdekte taskCpuAffinitySet (RTP+DKM) ve vxCpuIndexGet (DKM).
+//   macOS   : sabitleme API'si YOK. Sadece "affinity tag" ipucu var ve Apple
+//             Silicon'da o da yok sayılır. Ayrıca P (performans) ve E (verimlilik)
+//             çekirdekleri var: QoS ile "beni P çekirdeğinde tut" denebilir.
+//   diğer   : desteklenmiyor, false döner.
 #pragma once
 
 #if defined(__linux__)
@@ -26,19 +27,36 @@
 #elif defined(__APPLE__)
   #include <pthread.h>
   #include <pthread/qos.h>
+#elif defined(__VXWORKS__) || defined(__vxworks)
+  #include <vxWorks.h>
+  #include <taskLib.h>
+  #if defined(_WRS_CONFIG_SMP) && __has_include(<cpuset.h>)
+    #include <cpuset.h>
+    #define LAT_VXWORKS_HAS_CPUSET 1
+  #endif
+  #if defined(_WRS_KERNEL) && __has_include(<vxCpuLib.h>)
+    #include <vxCpuLib.h>
+    #define LAT_VXWORKS_HAS_CPU_INDEX 1
+  #endif
 #endif
 
 #include "clock.hpp"
 
 namespace lat {
 
-// Çağıran thread'i tek bir çekirdeğe sabitle. Başarılıysa true.
+// Çağıran thread/task'ı tek bir çekirdeğe sabitle. Başarılıysa true.
 inline bool pin_to_cpu(int cpu) noexcept {
 #if defined(__linux__)
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
     return pthread_setaffinity_np(pthread_self(), sizeof(set), &set) == 0;
+#elif defined(LAT_VXWORKS_HAS_CPUSET)
+    if (cpu < 0) return false;
+    cpuset_t set;
+    CPUSET_ZERO(set);
+    CPUSET_SET(set, static_cast<unsigned int>(cpu));
+    return taskCpuAffinitySet(taskIdSelf(), set) == OK;
 #else
     (void)cpu;
     return false;
@@ -65,6 +83,8 @@ inline int current_cpu() noexcept {
     return static_cast<int>(aux & 0xFFF);
 #elif defined(__linux__)
     return sched_getcpu();
+#elif defined(LAT_VXWORKS_HAS_CPU_INDEX)
+    return static_cast<int>(vxCpuIndexGet());
 #else
     return -1;
 #endif

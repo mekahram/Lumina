@@ -9,8 +9,28 @@ endif()
 
 find_package(Threads REQUIRED)
 include(CheckCXXCompilerFlag)
+include(CheckIncludeFileCXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(LAT_IS_TOP_LEVEL ON)
+else()
+  set(LAT_IS_TOP_LEVEL OFF)
+endif()
+
+check_include_file_cxx(dlfcn.h LAT_HAS_DLFCN_H)
+check_include_file_cxx(symLib.h LAT_HAS_SYMLIB_H)
+if(LAT_HAS_DLFCN_H OR LAT_HAS_SYMLIB_H)
+  set(LAT_INSTRUMENT_DEFAULT ON)
+else()
+  set(LAT_INSTRUMENT_DEFAULT OFF)
+endif()
+
+option(LAT_BUILD_INSTRUMENT "Build Mod B (-finstrument-functions) runtime library" ${LAT_INSTRUMENT_DEFAULT})
+option(LAT_BUILD_EXAMPLES "Build lat example binaries" ${LAT_IS_TOP_LEVEL})
+option(LAT_BUILD_TESTS "Build lat unit tests" ${LAT_IS_TOP_LEVEL})
+option(LAT_INSTALL "Generate install target for lat" ${LAT_IS_TOP_LEVEL})
 
 # Header-only kütüphane: derlenecek bir şey yok, sadece include yolu ve C++17 gereksinimi.
 add_library(lat INTERFACE)
@@ -22,50 +42,49 @@ target_include_directories(lat INTERFACE
 )
 target_link_libraries(lat INTERFACE Threads::Threads)
 
-# --- Mod B: -finstrument-functions kancaları ---------------------------------
+# --- Mod B: -finstrument-functions kancaları (opsiyonel) --------------------
 # Bu kütüphanenin KENDİSİ enstrümante edilmeden derlenir.
-add_library(lat_instrument STATIC src/instrument.cpp)
-add_library(lat::instrument ALIAS lat_instrument)
-set_target_properties(lat_instrument PROPERTIES EXPORT_NAME instrument)
-target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
+if(LAT_BUILD_INSTRUMENT)
+  add_library(lat_instrument STATIC src/instrument.cpp)
+  add_library(lat::instrument ALIAS lat_instrument)
+  set_target_properties(lat_instrument PROPERTIES EXPORT_NAME instrument)
+  target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
 
-check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLINING)
+  check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLINING)
 
-# Kullanım: lat_enable_instrumentation(hedefim)
-function(lat_enable_instrumentation target)
-  if(LAT_HAS_AFTER_INLINING)
-    # Upstream Clang: kancaları inline'lamadan SONRA ekle -> inline edilen
-    # küçük fonksiyonlar ölçülmez, optimizasyon bozulmaz.
-    target_compile_options(${target} PRIVATE -finstrument-functions-after-inlining)
-  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    # GCC: standart kütüphaneyi ve lat başlıklarını hariç tut.
-    target_compile_options(${target} PRIVATE -finstrument-functions
-      "-finstrument-functions-exclude-file-list=/usr/include,/usr/lib,${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include/lat")
-  else()
-    # Apple Clang: ikisi de yok. Düz -finstrument-functions: inline edilen
-    # fonksiyonlar da kanca alır, raporda daha fazla gürültü göreceksin.
-    target_compile_options(${target} PRIVATE -finstrument-functions)
-  endif()
-  # dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
-  set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
-  target_link_libraries(${target} PRIVATE lat::instrument)
-endfunction()
-
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  set(LAT_IS_TOP_LEVEL ON)
-else()
-  set(LAT_IS_TOP_LEVEL OFF)
+  # Kullanım: lat_enable_instrumentation(hedefim)
+  function(lat_enable_instrumentation target)
+    if(LAT_HAS_AFTER_INLINING)
+      # Upstream Clang: kancaları inline'lamadan SONRA ekle -> inline edilen
+      # küçük fonksiyonlar ölçülmez, optimizasyon bozulmaz.
+      target_compile_options(${target} PRIVATE -finstrument-functions-after-inlining)
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      # GCC: standart kütüphaneyi ve lat başlıklarını hariç tut.
+      target_compile_options(${target} PRIVATE -finstrument-functions
+        "-finstrument-functions-exclude-file-list=/usr/include,/usr/lib,${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include/lat")
+    else()
+      # Apple Clang / diğerleri: düz -finstrument-functions.
+      target_compile_options(${target} PRIVATE -finstrument-functions)
+    endif()
+    # POSIX'te dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "VxWorks")
+      set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
+    endif()
+    target_link_libraries(${target} PRIVATE lat::instrument)
+  endfunction()
 endif()
-option(LAT_BUILD_EXAMPLES "Build lat example binaries" ${LAT_IS_TOP_LEVEL})
-option(LAT_BUILD_TESTS "Build lat unit tests" ${LAT_IS_TOP_LEVEL})
-option(LAT_INSTALL "Generate install target for lat" ${LAT_IS_TOP_LEVEL})
 
 # --- Kurulum ve find_package(lat CONFIG REQUIRED) paketi ---------------------
 if(LAT_INSTALL)
   set(LAT_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/lat")
   set(LAT_INSTALL_TOOLSDIR "${CMAKE_INSTALL_DATADIR}/lat/tools")
 
-  install(TARGETS lat lat_instrument
+  set(_lat_install_targets lat)
+  if(LAT_BUILD_INSTRUMENT)
+    list(APPEND _lat_install_targets lat_instrument)
+  endif()
+
+  install(TARGETS ${_lat_install_targets}
     EXPORT latTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -114,9 +133,11 @@ if(LAT_BUILD_EXAMPLES)
   add_executable(profile_demo_scope examples/profile_demo.cpp)
   target_link_libraries(profile_demo_scope PRIVATE lat)
 
-  add_executable(profile_demo_instr examples/profile_demo.cpp)
-  target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
-  lat_enable_instrumentation(profile_demo_instr)
+  if(LAT_BUILD_INSTRUMENT)
+    add_executable(profile_demo_instr examples/profile_demo.cpp)
+    target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
+    lat_enable_instrumentation(profile_demo_instr)
+  endif()
 endif()
 
 # --- Testler --------------------------------------------------------------
@@ -135,10 +156,12 @@ if(LAT_BUILD_TESTS)
   add_test(NAME clock_chrono COMMAND test_clock_chrono)
 
   # Mod B (-finstrument-functions) testi.
-  add_executable(test_instrument tests/test_instrument.cpp)
-  target_link_libraries(test_instrument PRIVATE lat)
-  lat_enable_instrumentation(test_instrument)
-  add_test(NAME instrument COMMAND test_instrument)
+  if(LAT_BUILD_INSTRUMENT)
+    add_executable(test_instrument tests/test_instrument.cpp)
+    target_link_libraries(test_instrument PRIVATE lat)
+    lat_enable_instrumentation(test_instrument)
+    add_test(NAME instrument COMMAND test_instrument)
+  endif()
 
   # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).
   find_package(Python3 COMPONENTS Interpreter QUIET)

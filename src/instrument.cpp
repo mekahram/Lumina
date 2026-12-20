@@ -23,8 +23,22 @@
 #include <lat/profile_report.hpp>
 #include <lat/export.hpp>
 
-#include <cxxabi.h>
-#include <dlfcn.h>
+#if __has_include(<cxxabi.h>)
+  #include <cxxabi.h>
+  #define LAT_HAS_CXXABI 1
+#endif
+
+#if (defined(__VXWORKS__) || defined(__vxworks)) && defined(_WRS_KERNEL) && \
+    __has_include(<symLib.h>) && __has_include(<sysSymTbl.h>)
+  #include <vxWorks.h>
+  #include <symLib.h>
+  #include <sysSymTbl.h>
+  #define LAT_SYMBOL_VXWORKS_DKM 1
+#elif __has_include(<dlfcn.h>)
+  #include <dlfcn.h>
+  #define LAT_SYMBOL_DLADDR 1
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -167,14 +181,34 @@ LAT_NO_INSTR std::string sanitize_frame(std::string s) {
     return s;
 }
 
+LAT_NO_INSTR std::string demangle_name(const char* raw) {
+#if defined(LAT_HAS_CXXABI)
+    int status = 0;
+    char* dem = abi::__cxa_demangle(raw, nullptr, nullptr, &status);
+    std::string name = (status == 0 && dem) ? dem : raw;
+    std::free(dem);
+    return name;
+#else
+    return raw;
+#endif
+}
+
 LAT_NO_INSTR std::string symbol_name(void* fn) {
+#if defined(LAT_SYMBOL_VXWORKS_DKM)
+    SYMBOL_DESC desc{};
+    desc.mask = SYM_FIND_BY_VALUE;
+    desc.value = reinterpret_cast<SYM_VALUE>(fn);
+    if (symFind(sysSymTbl, &desc) == OK && desc.name && desc.name[0] != '\0') {
+        return demangle_name(desc.name);
+    }
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "?? 0x%llx",
+                  static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(fn)));
+    return buf;
+#elif defined(LAT_SYMBOL_DLADDR)
     Dl_info info{};
     if (dladdr(fn, &info) && info.dli_sname) {
-        int status = 0;
-        char* dem = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
-        std::string name = (status == 0 && dem) ? dem : info.dli_sname;
-        std::free(dem);
-        return name;
+        return demangle_name(info.dli_sname);
     }
     // İsim yok (static fonksiyon ya da -rdynamic yok): modül + offset ver,
     // Linux'ta `addr2line -fCe <program> 0xOFFSET`, macOS'ta `atos` ile çözülür.
@@ -182,6 +216,13 @@ LAT_NO_INSTR std::string symbol_name(void* fn) {
     auto off = reinterpret_cast<std::uintptr_t>(fn) - reinterpret_cast<std::uintptr_t>(info.dli_fbase);
     std::snprintf(buf, sizeof buf, "?? +0x%llx", static_cast<unsigned long long>(off));
     return buf;
+#else
+    // Sembol tablosu yok (statik RTP / bare-metal): ham adresi bas (addr2line / llvm-symbolizer).
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "?? 0x%llx",
+                  static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(fn)));
+    return buf;
+#endif
 }
 
 char g_dummy_fn;  // kanca vergisini ölçmek için sahte "fonksiyon adresi"

@@ -178,3 +178,13 @@ FetchContent_Declare(lat GIT_REPOSITORY https://github.com/mekahram/Lumina.git G
 FetchContent_MakeAvailable(lat)
 target_link_libraries(uygulamam PRIVATE lat::lat)
 ```
+
+### 4) Salt Header-Only / VxWorks Kurulumu
+`<dlfcn.h>` ve `<symLib.h>` bulunmayan ortamlarda `LAT_BUILD_INSTRUMENT` otomatik `OFF` olur;
+isteğe bağlı olarak elle de kapatılabilir (yalnızca `lat::lat` kurulur):
+```sh
+cmake -S . -B build-vx -DLAT_BUILD_INSTRUMENT=OFF -DLAT_BUILD_EXAMPLES=OFF -DLAT_BUILD_TESTS=OFF
+cmake --install build-vx --prefix /hedef/prefix
+```
+VxWorks 7 üzerinde `cpu.hpp` SMP çekirdek sabitleme (`taskCpuAffinitySet` / `vxCpuIndexGet`),
+Mod B ise DKM için `<symLib.h>` (`symFind`) ve sembolsüz hedefler için ham adres yedeği içerir.
