@@ -35,3 +35,27 @@ jobs:
           ./build/timeseries_demo
           ./build/profile_demo_scope
           ./build/profile_demo_instr
+      - name: Install & find_package consumer
+        run: |
+          cmake --install build --prefix "$PWD/install-test"
+          mkdir -p consumer-test
+          cat <<'EOF' > consumer-test/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.16)
+          project(lat_consumer CXX)
+          find_package(lat 0.1 CONFIG REQUIRED)
+          add_executable(app_scope main.cpp)
+          target_link_libraries(app_scope PRIVATE lat::lat)
+          add_executable(app_instr main.cpp)
+          target_compile_definitions(app_instr PRIVATE LAT_DISABLE)
+          target_link_libraries(app_instr PRIVATE lat::lat)
+          lat_enable_instrumentation(app_instr)
+          EOF
+          cat <<'EOF' > consumer-test/main.cpp
+          #include <lat/lat.hpp>
+          LAT_NOINLINE int work(int x) { LAT_FUNCTION(); lat::do_not_optimize(x); return x + 1; }
+          int main() { for (int i = 0; i < 100; ++i) work(i); return 0; }
+          EOF
+          cmake -S consumer-test -B consumer-test/build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_PREFIX_PATH="$PWD/install-test" -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror"
+          cmake --build consumer-test/build -j
+          ./consumer-test/build/app_scope
+          LAT_INSTRUMENT_QUIET=1 ./consumer-test/build/app_instr

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(lat CXX)
+project(lat VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,15 +9,24 @@ endif()
 
 find_package(Threads REQUIRED)
 include(CheckCXXCompilerFlag)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
-# Header-only kütüphane: derlenecek bir şey yok, sadece include yolu.
+# Header-only kütüphane: derlenecek bir şey yok, sadece include yolu ve C++17 gereksinimi.
 add_library(lat INTERFACE)
-target_include_directories(lat INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_library(lat::lat ALIAS lat)
+target_compile_features(lat INTERFACE cxx_std_17)
+target_include_directories(lat INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
 target_link_libraries(lat INTERFACE Threads::Threads)
 
 # --- Mod B: -finstrument-functions kancaları ---------------------------------
 # Bu kütüphanenin KENDİSİ enstrümante edilmeden derlenir.
 add_library(lat_instrument STATIC src/instrument.cpp)
+add_library(lat::instrument ALIAS lat_instrument)
+set_target_properties(lat_instrument PROPERTIES EXPORT_NAME instrument)
 target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
 
 check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLINING)
@@ -39,7 +48,7 @@ function(lat_enable_instrumentation target)
   endif()
   # dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
   set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
-  target_link_libraries(${target} PRIVATE lat_instrument)
+  target_link_libraries(${target} PRIVATE lat::instrument)
 endfunction()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -49,6 +58,50 @@ else()
 endif()
 option(LAT_BUILD_EXAMPLES "Build lat example binaries" ${LAT_IS_TOP_LEVEL})
 option(LAT_BUILD_TESTS "Build lat unit tests" ${LAT_IS_TOP_LEVEL})
+option(LAT_INSTALL "Generate install target for lat" ${LAT_IS_TOP_LEVEL})
+
+# --- Kurulum ve find_package(lat CONFIG REQUIRED) paketi ---------------------
+if(LAT_INSTALL)
+  set(LAT_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/lat")
+  set(LAT_INSTALL_TOOLSDIR "${CMAKE_INSTALL_DATADIR}/lat/tools")
+
+  install(TARGETS lat lat_instrument
+    EXPORT latTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  )
+  install(DIRECTORY include/lat
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+  )
+  install(FILES
+    tools/plot_profile.py
+    tools/html_report.py
+    tools/flamegraph.py
+    DESTINATION ${LAT_INSTALL_TOOLSDIR}
+  )
+  install(EXPORT latTargets
+    FILE latTargets.cmake
+    NAMESPACE lat::
+    DESTINATION ${LAT_INSTALL_CMAKEDIR}
+  )
+  configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/latConfig.cmake
+    INSTALL_DESTINATION ${LAT_INSTALL_CMAKEDIR}
+    PATH_VARS CMAKE_INSTALL_INCLUDEDIR LAT_INSTALL_TOOLSDIR
+  )
+  write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/latConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+  )
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/latConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/latConfigVersion.cmake
+    DESTINATION ${LAT_INSTALL_CMAKEDIR}
+  )
+endif()
 
 # --- Örnekler -------------------------------------------------------------
 if(LAT_BUILD_EXAMPLES)

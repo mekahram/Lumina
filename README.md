@@ -142,3 +142,39 @@ cmake -S . -B build && cmake --build build -j
 ./build/profile_demo_instr      # Mod B
 cd build && ctest --output-on-failure
 ```
+
+## Kurulum ve Başka Bir CMake Projesinde Kullanım
+
+### 1) Kurulum (`cmake --install`)
+```sh
+cmake -S . -B build-install -DLAT_BUILD_EXAMPLES=OFF -DLAT_BUILD_TESTS=OFF
+cmake --build build-install -j
+cmake --install build-install --prefix ~/.local    # ya da sistem geneli: sudo cmake --install build-install
+```
+Kurulanlar: `include/lat/*.hpp`, `lib/liblat_instrument.a`, `lib/cmake/lat/latConfig.cmake` ve `share/lat/tools/*.py`.
+
+### 2) Başka bir CMake projesinden `find_package` ile bağlama
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(benim_projem CXX)
+
+find_package(lat CONFIG REQUIRED)
+
+add_executable(uygulamam main.cpp)
+target_link_libraries(uygulamam PRIVATE lat::lat)       # C++17 ve Threads otomatik gelir
+
+# İsteğe bağlı: Mod B (-finstrument-functions) için tek satır
+lat_enable_instrumentation(uygulamam)
+```
+Özel prefix'e kurduysan yapılandırırken `CMAKE_PREFIX_PATH` ver:
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH=~/.local
+```
+
+### 3) Alternatif: `FetchContent` (kurulum yapmadan)
+```cmake
+include(FetchContent)
+FetchContent_Declare(lat GIT_REPOSITORY https://github.com/mekahram/Lumina.git GIT_TAG main)
+FetchContent_MakeAvailable(lat)
+target_link_libraries(uygulamam PRIVATE lat::lat)
+```
