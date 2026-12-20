@@ -11,12 +11,15 @@ int main() {
     opt.warmup_iterations = 1000;
     lat::Bench b(opt);
 
-    // 1000 adımlık BAĞIMLI çarpma zinciri: her adım bir öncekini bekler,
-    // ~3 cycle x 1000 = en az ~3000 cycle. do_not_optimize sayesinde silinmemeli.
+    // 1000 adımlık BAĞIMLI zincir: her adım bir öncekini bekler, en az
+    // ~3 cycle x 1000 = ~3000 cycle. do_not_optimize sayesinde silinmemeli.
+    // Not: sadece "x = x*a + 1" yazınca Clang bunu cebirsel olarak yeniden
+    // düzenleyip (x*a^2 + (a+1) ...) zinciri kısaltıyordu! xor-shift adımı
+    // bu dönüşümü imkânsız kılıyor.
     const auto& r = b.run("chain", [] {
         std::uint64_t x = 1;
         lat::do_not_optimize(x);  // başlangıç değeri derleyiciye opak
-        for (int i = 0; i < 1000; ++i) x = x * 6364136223846793005ULL + 1;
+        for (int i = 0; i < 1000; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
         lat::do_not_optimize(x);
     });
     CHECK(r.hist->count() + static_cast<std::uint64_t>(r.migrated) == 20000);
