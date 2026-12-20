@@ -25,13 +25,17 @@ check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLI
 # Kullanım: lat_enable_instrumentation(hedefim)
 function(lat_enable_instrumentation target)
   if(LAT_HAS_AFTER_INLINING)
-    # Clang: kancaları inline'lamadan SONRA ekle -> inline edilen küçük
-    # fonksiyonlar ölçülmez, optimizasyon bozulmaz.
+    # Upstream Clang: kancaları inline'lamadan SONRA ekle -> inline edilen
+    # küçük fonksiyonlar ölçülmez, optimizasyon bozulmaz.
     target_compile_options(${target} PRIVATE -finstrument-functions-after-inlining)
-  else()
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC: standart kütüphaneyi ve lat başlıklarını hariç tut.
     target_compile_options(${target} PRIVATE -finstrument-functions
       "-finstrument-functions-exclude-file-list=/usr/include,/usr/lib,${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include/lat")
+  else()
+    # Apple Clang: ikisi de yok. Düz -finstrument-functions: inline edilen
+    # fonksiyonlar da kanca alır, raporda daha fazla gürültü göreceksin.
+    target_compile_options(${target} PRIVATE -finstrument-functions)
   endif()
   # dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
   set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)

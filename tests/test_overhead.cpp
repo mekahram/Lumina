@@ -27,7 +27,10 @@ int main() {
     std::printf("vergi: min %.1f ns, p50 %.1f ns, p99 %.1f ns | düzeltilmiş boş ölçüm p50 = %.1f ns\n",
                 conv.to_ns(ov.min), conv.to_ns(ov.p50), conv.to_ns(ov.p99),
                 conv.to_ns(h.percentile(50)));
-    CHECK(h.min() == 0);
+    // Düzeltilmiş en küçük değer, verginin kendi oynaklığından (p99 - min)
+    // küçük olmalı. (== 0 beklemek gürültülü CI makinelerinde tutmuyor:
+    // ikinci turun en iyi ölçümü ilk turunkine hiç denk gelmeyebilir.)
+    CHECK(h.min() <= ov.p99 - ov.min);
 
     if (failures == 0) std::printf("OK: overhead testleri geçti\n");
     return failures == 0 ? 0 : 1;
