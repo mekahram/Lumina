@@ -1,0 +1,41 @@
+// Adım 1 testleri — bağımlılıksız, basit assert tabanlı.
+#include <lat/clock.hpp>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+
+int main() {
+    // 1) Sayaç monoton artmalı.
+    lat::ticks_t prev = lat::Clock::start();
+    bool monotonic = true;
+    for (int i = 0; i < 1000000; ++i) {
+        lat::ticks_t t = lat::Clock::start();
+        if (t < prev) monotonic = false;
+        prev = t;
+    }
+    CHECK(monotonic);
+
+    // 2) Frekans makul aralıkta olmalı (1 MHz .. 10 GHz).
+    auto conv = lat::calibrate(std::chrono::milliseconds(50));
+    CHECK(conv.ticks_per_ns() > 0.001 && conv.ticks_per_ns() < 10.0);
+
+    // 3) 20 ms'lik meşgul bekleme, kalibre edilmiş tick'lerle ~20 ms ölçülmeli (±%2).
+    using sc = std::chrono::steady_clock;
+    auto t0 = sc::now();
+    lat::ticks_t c0 = lat::Clock::start();
+    while (sc::now() - t0 < std::chrono::milliseconds(20)) {}
+    lat::ticks_t c1 = lat::Clock::stop();
+    double ns = conv.to_ns(c1 - c0);
+    std::printf("20ms bekleme -> %.3f ms ölçüldü\n", ns / 1e6);
+    CHECK(std::fabs(ns - 20e6) / 20e6 < 0.02);
+
+    // 4) to_ns / from_ns tutarlı olmalı.
+    CHECK(std::llabs(static_cast<long long>(conv.from_ns(conv.to_ns(lat::ticks_t{1000000}))) - 1000000) <= 1);
+
+    if (failures == 0) std::printf("OK: tüm clock testleri geçti (%s)\n", lat::Clock::name);
+    return failures == 0 ? 0 : 1;
+}
