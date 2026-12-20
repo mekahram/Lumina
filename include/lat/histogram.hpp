@@ -62,6 +62,19 @@ public:
         if (v > max_) max_ = v;
     }
 
+    // Coordinated omission için SONRADAN düzeltme (HdrHistogram'daki
+    // recordValueWithExpectedInterval). Ölçüm normalde her `interval` tick'te
+    // bir yapılacaktı; v bundan büyükse, o süre boyunca "ölçülemeyen"
+    // isteklerin göreceği gecikmeleri de ekler: v-interval, v-2*interval, ...
+    // Not: planlanan başlangıçtan ölçmek (lat::run_at_rate) her zaman daha
+    // doğrudur; bu yöntem eski/hazır veriyi kurtarmak içindir.
+    void record_corrected(std::uint64_t v, std::uint64_t interval) noexcept {
+        record(v);
+        if (interval == 0 || v <= interval) return;
+        for (std::uint64_t missing = v - interval; missing >= interval; missing -= interval)
+            record(missing);
+    }
+
     // --- Kova matematiği ----------------------------------------------------
     // v < 2^S           -> idx = v
     // v >= 2^S, msb = m -> shift = m - S, sub = v >> shift  (2^S <= sub < 2^(S+1))

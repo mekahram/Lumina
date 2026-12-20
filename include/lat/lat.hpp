@@ -8,3 +8,4 @@
 #include "report.hpp"
 #include "scope.hpp"
 #include "bench.hpp"
+#include "rate.hpp"

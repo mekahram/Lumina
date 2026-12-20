@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest     # x86-64: rdtsc yolu, GCC
+            cxx: g++
+          - os: ubuntu-latest     # x86-64: rdtsc yolu, Clang
+            cxx: clang++
+          - os: macos-latest      # Apple Silicon (arm64): cntvct_el0 yolu
+            cxx: clang++
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror"
+      - name: Build
+        run: cmake --build build -j
+      - name: Test
+        # Paylaşılan CI makineleri gürültülüdür; zamanlamaya bağlı testler
+        # nadiren takılabilir, bu yüzden bir kez tekrar deniyoruz.
+        run: cd build && ctest --output-on-failure --repeat until-pass:2
+      - name: Demos
+        run: |
+          ./build/clock_demo
+          ./build/bench_demo

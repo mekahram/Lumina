@@ -1,5 +1,7 @@
 # lat — öğrenme amaçlı C++17 latency ölçüm kütüphanesi
 
+[![ci](https://github.com/mekahram/Lumina/actions/workflows/ci.yml/badge.svg)](https://github.com/mekahram/Lumina/actions/workflows/ci.yml)
+
 Header-only. Adım adım birlikte geliştiriyoruz.
 
 ## Yol haritası
@@ -8,8 +10,8 @@ Header-only. Adım adım birlikte geliştiriyoruz.
 3. **Overhead** — ölçüm maliyetini ölç ve raporla (istersen çıkar)  ✅
 4. **İki ölçüm modu** — `LAT_SCOPE("isim")` (hassas, işaretlediğin yerler) ve `-finstrument-functions` (kodu değiştirmeden keşif haritası)  ✅
 5. **Benchmark runner** — warm-up, `do_not_optimize` / `clobber_memory`, CPU pinning, çekirdek değişimi kontrolü  ✅
-6. **Coordinated omission** — sabit hızlı (rate) yük üretip "olması gereken başlangıç"tan ölçmek
-7. Raporlama (tablo / CSV), örnekler, testler
+6. **Coordinated omission** — sabit hızlı (rate) yük üretip "olması gereken başlangıç"tan ölçmek  ✅
+7. Raporlama (tablo / CSV / JSON + grafik), örnekler, testler, CI (Linux x86 + macOS ARM)  ✅
 
 ## Hedef API (taslak)
 ```cpp
@@ -63,6 +65,25 @@ Mod A'da kodla da yazabilirsin: `lat::profile_save("profil.json");`
 - **JSON**: aynı özet + `buckets`: boş olmayan histogram kovaları `[üst sınır ns, adet]`.
   Dağılım grafiği ya da istediğin yüzdelik buradan hesaplanabilir.
 - Tüm süreler ns ve saat vergisi düşülmüş; düşülen miktar `overhead_ns` alanında.
+
+## Coordinated omission
+
+```cpp
+auto r = lat::run_at_rate("feed", 100000 /*istek/s*/, 1000000, [&]{ on_message(); }, conv, ov);
+lat::report_rate(r, conv);   // service (naive) ve response (planlanandan) yan yana
+```
+Eski veriyi kurtarmak için: `hist.record_corrected(sure, beklenen_aralik)`.
+
+![coordinated omission](docs/coordinated_omission.png)
+
+Aynı iş, aynı takılmalar: mavi (naive) p99'da 150 ns diyor, turuncu (doğru) 1 ms'ye yakın.
+
+## Grafik
+
+```sh
+LAT_OUTPUT=co.json ./build/co_demo
+python3 tools/plot_profile.py co.json -o co.png      # pip install matplotlib
+```
 
 ## Derleme
 ```sh
