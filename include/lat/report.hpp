@@ -27,12 +27,12 @@ Summary summarize(const Histogram<S>& h, const TickConverter& conv) {
 }
 
 inline void print_header(std::FILE* out = stdout) {
-    std::fprintf(out, "%-24s %10s %9s %9s %9s %9s %9s %9s %9s %10s\n", "isim", "adet", "min",
+    std::fprintf(out, "%-26s %10s %9s %9s %9s %9s %9s %9s %9s %10s\n", "isim", "adet", "min",
                  "ort", "p50", "p90", "p99", "p99.9", "p99.99", "max");
 }
 
 inline void print_row(const char* name, const Summary& s, std::FILE* out = stdout) {
-    std::fprintf(out, "%-24s %10llu %9.1f %9.1f %9.1f %9.1f %9.1f %9.1f %9.1f %10.1f   (ns)\n",
+    std::fprintf(out, "%-26s %10llu %9.1f %9.1f %9.1f %9.1f %9.1f %9.1f %9.1f %10.1f   (ns)\n",
                  name, static_cast<unsigned long long>(s.count), s.min_ns, s.mean_ns, s.p50_ns,
                  s.p90_ns, s.p99_ns, s.p999_ns, s.p9999_ns, s.max_ns);
 }

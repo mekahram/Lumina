@@ -93,7 +93,7 @@ public:
         for (auto& r : results_) {
             print_row(r.name.c_str(), summarize(*r.hist, conv_), out);
             if (r.migrated)
-                std::fprintf(out, "%-24s ^ %ld ornek cekirdek degistirdi%s\n", "", r.migrated,
+                std::fprintf(out, "%-26s ^ %ld ornek cekirdek degistirdi%s\n", "", r.migrated,
                              opt_.discard_migrated ? " (atildi)" : "");
         }
         // Dosyaya aktarım: histogramlar zaten vergi düşülmüş -> ov = 0.

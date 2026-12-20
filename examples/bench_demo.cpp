@@ -16,12 +16,23 @@ int main() {
     // Sonucu hiçbir yerde kullanılmayan bir hesap: derleyici SİLER.
     b.run("zincir (DNO yok)", [] {
         std::uint64_t x = 1;
-        for (int i = 0; i < 100; ++i) x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+        for (int i = 0; i < 100; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
     });
-    // Aynı hesap, sonucu do_not_optimize'a veriyoruz: artık gerçekten çalışıyor.
-    b.run("zincir (DNO var)", [] {
+    // Sadece SONUCU do_not_optimize'a vermek yetmez: x = 1 sabitiyle başladığı
+    // için Clang tüm zinciri DERLEME ZAMANINDA hesaplar, geriye tek bir sabit
+    // kalır (GCC'de bu demo "çalışıyor" gibi görünür, Clang'da 0 ns çıkar).
+    b.run("zincir (sadece cikis DNO)", [] {
         std::uint64_t x = 1;
-        for (int i = 0; i < 100; ++i) x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+        for (int i = 0; i < 100; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
+        lat::do_not_optimize(x);
+    });
+    // Doğrusu: GİRDİYİ de opak yap. Derleyici artık x'in değerini bilemez.
+    // (Bir tuzak daha: zincir "x = x*a + c" gibi saf doğrusal olsaydı Clang onu
+    // cebirsel olarak kısaltabilirdi. Arada xor-shift olduğu için kısaltamıyor.)
+    b.run("zincir (giris+cikis DNO)", [] {
+        std::uint64_t x = 1;
+        lat::do_not_optimize(x);
+        for (int i = 0; i < 100; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
         lat::do_not_optimize(x);
     });
 
