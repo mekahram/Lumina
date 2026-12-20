@@ -34,6 +34,7 @@
 #include "histogram.hpp"
 #include "overhead.hpp"
 #include "profile_report.hpp"
+#include "export.hpp"
 
 #if defined(_MSC_VER) && !defined(__clang__)
   #define LAT_NOINLINE __declspec(noinline)
@@ -130,13 +131,25 @@ private:
 };
 
 // Tüm thread'lerin ölçümlerini birleştirip tablo basar. Saat vergisini
-// burada ölçüp düşer (kalibrasyon ~0.3 s sürer).
+// burada ölçüp düşer (kalibrasyon ~0.3 s sürer). LAT_OUTPUT ortam değişkeni
+// verilmişse sonuçları ayrıca dosyaya yazar.
 inline void profile_report(std::FILE* out = stdout) {
     auto conv = calibrate();
     auto ov = measure_overhead();
     auto entries = detail::ScopeRegistry::get().collect();
     std::fprintf(out, "\n== lat profil (LAT_SCOPE) | saat: %s, %.3f GHz ==\n", Clock::name, conv.ghz());
     print_profile(entries, conv, ov.min, out);
+    write_profile_from_env(entries, conv, ov.min,
+                           ProfileMeta{"scope", Clock::name, conv.ghz(), conv.to_ns(ov.min)});
+}
+
+// Sonuçları doğrudan dosyaya yaz (.json ya da .csv). Tablo basmaz.
+inline bool profile_save(const std::string& path) {
+    auto conv = calibrate();
+    auto ov = measure_overhead();
+    auto entries = detail::ScopeRegistry::get().collect();
+    return write_profile(entries, conv, ov.min,
+                         ProfileMeta{"scope", Clock::name, conv.ghz(), conv.to_ns(ov.min)}, path);
 }
 
 // Warm-up sonrası ölçümleri sıfırlamak için.

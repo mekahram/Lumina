@@ -21,6 +21,7 @@
 #include <lat/histogram.hpp>
 #include <lat/overhead.hpp>
 #include <lat/profile_report.hpp>
+#include <lat/export.hpp>
 
 #include <cxxabi.h>
 #include <dlfcn.h>
@@ -206,6 +207,8 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     std::fprintf(out, "Dikkat: sureler KAPSAYICI. Her alt cagri ebeveyne ~%.1f ns kanca vergisi ekler.\n",
                  tax_ns);
     print_profile(entries, conv, ov.min, out);
+    write_profile_from_env(entries, conv, ov.min,
+                           ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
     if (dropped) std::fprintf(out, "(%llu olcum atlandi: derinlik/tablo limiti)\n",
                               static_cast<unsigned long long>(dropped));
     g.disabled = true;  // bir kez raporla

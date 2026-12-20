@@ -48,6 +48,20 @@ lat_enable_instrumentation(benim_programim)   # -finstrument-functions + kancala
 Rapor program bitince stderr'e basılır. Süreler kapsayıcıdır ve her alt çağrı
 ebeveynine kanca vergisi ekler: kaba harita için iyi, nanosaniye hassasiyeti için Mod A.
 
+## Sonuçları dosyaya aktarma (CSV / JSON)
+
+```sh
+LAT_OUTPUT=profil.json,profil.csv ./build/profile_demo_scope   # Mod A
+LAT_OUTPUT=profil.json            ./build/profile_demo_instr   # Mod B
+```
+Mod A'da kodla da yazabilirsin: `lat::profile_save("profil.json");`
+
+- **CSV**: her ölçüm noktası için bir satır (`name,calls,total_ns,mean_ns,min_ns,p50_ns,...,max_ns`).
+  İlk satır `#` ile başlayan üst bilgi: `pandas.read_csv(f, comment='#')`.
+- **JSON**: aynı özet + `buckets`: boş olmayan histogram kovaları `[üst sınır ns, adet]`.
+  Dağılım grafiği ya da istediğin yüzdelik buradan hesaplanabilir.
+- Tüm süreler ns ve saat vergisi düşülmüş; düşülen miktar `overhead_ns` alanında.
+
 ## Derleme
 ```sh
 cmake -S . -B build && cmake --build build -j
