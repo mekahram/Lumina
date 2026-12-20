@@ -43,7 +43,7 @@ function(lat_enable_instrumentation target)
 endfunction()
 
 # --- Örnekler -------------------------------------------------------------
-foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo)
+foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo)
   add_executable(${ex} examples/${ex}.cpp)
   target_link_libraries(${ex} PRIVATE lat)
 endforeach()

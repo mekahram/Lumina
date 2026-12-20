@@ -66,6 +66,17 @@ Mod A'da kodla da yazabilirsin: `lat::profile_save("profil.json");`
   Dağılım grafiği ya da istediğin yüzdelik buradan hesaplanabilir.
 - Tüm süreler ns ve saat vergisi düşülmüş; düşülen miktar `overhead_ns` alanında.
 
+## Toplu (batch) ölçüm
+
+Saat kabaysa (Apple Silicon: 1 tick = 41.7 ns) kısa işleri tek tek ölçmek anlamsızdır.
+```cpp
+b.options().batch = 0;     // otomatik: örnek başına >= 100 tick olacak kadar çağrı
+b.options().batch = 64;    // ya da elle
+```
+İki bedeli var: (1) kuyruk ortalamaya karışır (p99.99 gizlenir), (2) ardışık çağrılar
+bağımsızsa CPU onları üst üste çalıştırır ve **latency yerine throughput** ölçülür.
+Bu yüzden varsayılan `batch = 1`. Bkz. `examples/batch_demo.cpp`.
+
 ## Coordinated omission
 
 ```cpp

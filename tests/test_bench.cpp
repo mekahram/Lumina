@@ -22,8 +22,9 @@ int main() {
         for (int i = 0; i < 1000; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
         lat::do_not_optimize(x);
     });
+    CHECK(r.batch == 1);   // varsayılan: tek tek (latency)
     CHECK(r.hist->count() + static_cast<std::uint64_t>(r.migrated) == 20000);
-    double p50 = b.converter().to_ns(r.hist->percentile(50));
+    double p50 = r.conv.to_ns(r.hist->percentile(50));
     std::printf("chain p50 = %.1f ns\n", p50);
     CHECK(p50 > 300.0);   // 3000 cycle, 10 GHz'de bile 300 ns
 
@@ -31,8 +32,26 @@ int main() {
     long calls = 0;
     b.options().warmup_iterations = 10;
     b.options().iterations = 100;
+    b.options().batch = 1;
     b.run("counter", [&] { ++calls; });
-    CHECK(calls == 110);
+    CHECK(calls == 10 + 1000);   // warm-up + en az 1000 örnek
+
+    // Toplu ölçüm: çok kısa bir işte otomatik batch > 1 olmalı ve
+    // batch'e bölünmüş değer, tek tek ölçülenden kaba olmamalı.
+    b.options().batch = 0;
+    b.options().iterations = 200000;
+    std::uint64_t v = 1;
+    const auto& rb = b.run("tiny", [&] { v = v * 3 + 1; lat::do_not_optimize(v); });
+    std::printf("tiny: otomatik batch = %ld, p50 = %.2f ns\n", rb.batch, rb.conv.to_ns(rb.hist->percentile(50)));
+    CHECK(rb.batch > 1);
+    CHECK(rb.conv.to_ns(rb.hist->percentile(50)) < 50.0);
+
+    // Elle batch: 1000 örnek x 8 çağrı.
+    b.options().batch = 8;
+    b.options().iterations = 8000;
+    long c2 = 0;
+    const auto& r8 = b.run("batch8", [&] { ++c2; });
+    CHECK(r8.batch == 8 && r8.hist->count() + static_cast<std::uint64_t>(r8.migrated) == 1000);
 
 #if defined(__linux__)
     CHECK(lat::pin_to_cpu(0));
