@@ -1,0 +1,122 @@
+# Kurulum ve Başka CMake Projelerine Entegrasyon
+
+`lat`, üç standart yöntemle harici CMake projelerine bağlanabilir ve tüm yöntemlerde aynı hedef isimlerini (`lat::lat`, `lat::instrument`) sunar.
+
+---
+
+## 1. `cmake --install` + `find_package(lat CONFIG REQUIRED)` (Önerilen)
+
+### Kurulum
+```sh
+cmake -S . -B build-install \
+  -DLAT_BUILD_EXAMPLES=OFF \
+  -DLAT_BUILD_TESTS=OFF
+cmake --build build-install -j
+cmake --install build-install --prefix ~/.local
+```
+Sistem geneline kurmak için `--prefix` vermeden `sudo cmake --install build-install` kullanabilirsin.
+
+Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
+```text
+<prefix>/
+  include/lat/*.hpp
+  lib/liblat_instrument.a          # LAT_BUILD_INSTRUMENT=ON ise
+  lib/cmake/lat/
+    latConfig.cmake
+    latConfigVersion.cmake
+    latTargets.cmake
+  share/lat/tools/
+    plot_profile.py
+    html_report.py
+    flamegraph.py
+```
+
+### Harici Projede Kullanım
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(uygulamam CXX)
+
+find_package(lat 0.1 CONFIG REQUIRED)
+
+# Mod A (LAT_SCOPE, Bench, TimeSeries, run_at_rate):
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE lat::lat)   # C++17 ve Threads otomatik eklenir
+
+# İsteğe bağlı: Mod B (-finstrument-functions + LAT_FLAMEGRAPH):
+if(COMMAND lat_enable_instrumentation)
+  add_executable(app_instr main.cpp)
+  target_compile_definitions(app_instr PRIVATE LAT_DISABLE)
+  target_link_libraries(app_instr PRIVATE lat::lat)
+  lat_enable_instrumentation(app_instr)
+endif()
+```
+
+Derleme:
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH=~/.local
+cmake --build build -j
+```
+
+> `find_package(lat)` ayrıca `LAT_INCLUDE_DIR` ve `LAT_TOOLS_DIR` değişkenlerini tanımlar; kurulu görselleştirme betiklerini doğrudan `${LAT_TOOLS_DIR}/plot_profile.py` üzerinden çağırabilirsin.
+
+---
+
+## 2. `FetchContent` ile (Kurulum Gerektirmez)
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  lat
+  GIT_REPOSITORY https://github.com/mekahram/Lumina.git
+  GIT_TAG main
+)
+FetchContent_MakeAvailable(lat)
+
+target_link_libraries(app PRIVATE lat::lat)
+```
+Alt proje olarak dahil edildiğinde `LAT_BUILD_EXAMPLES`, `LAT_BUILD_TESTS` ve `LAT_INSTALL` otomatik olarak `OFF` olur; projenin derlemesine yalnızca `lat::lat` (ve istenirse `lat::instrument`) eklenir.
+
+---
+
+## 3. `add_subdirectory` ile Yerel Monorepo Kullanımı
+
+```cmake
+add_subdirectory(third_party/Lumina)
+target_link_libraries(app PRIVATE lat::lat)
+```
+
+---
+
+## 4. CMake Seçenekleri
+
+| Seçenek | Varsayılan | Açıklama |
+|---|---|---|
+| `LAT_BUILD_INSTRUMENT` | `<dlfcn.h>` veya `<symLib.h>` varsa `ON`, yoksa `OFF` | Mod B (`lat::instrument`) statik kütüphanesini derle |
+| `LAT_BUILD_EXAMPLES` | Ana proje ise `ON`, alt proje ise `OFF` | `examples/` demolarını derle |
+| `LAT_BUILD_TESTS` | Ana proje ise `ON`, alt proje ise `OFF` | `tests/` ve `ctest` hedeflerini ekle |
+| `LAT_INSTALL` | Ana proje ise `ON`, alt proje ise `OFF` | `cmake --install` hedeflerini üret |
+
+---
+
+## 5. VxWorks 7 Entegrasyon Notları (RTP & DKM)
+
+### Salt Header-Only Kurulum (Önerilen Başlangıç)
+```sh
+cmake -S . -B build-vx \
+  -DCMAKE_TOOLCHAIN_FILE=/path/to/vxworks-toolchain.cmake \
+  -DLAT_BUILD_INSTRUMENT=OFF \
+  -DLAT_BUILD_EXAMPLES=OFF \
+  -DLAT_BUILD_TESTS=OFF
+cmake --install build-vx --prefix /path/to/vx-sysroot
+```
+
+### Platform Davranışı
+- **CPU Pinning (`cpu.hpp`):**
+  - SMP VxWorks 7 (`_WRS_CONFIG_SMP` + `<cpuset.h>`) üzerinde `lat::pin_to_cpu(core)` otomatik olarak `taskCpuAffinitySet(taskIdSelf(), set)` çağırır.
+  - DKM (`_WRS_KERNEL` + `<vxCpuLib.h>`) üzerinde `lat::current_cpu()` `vxCpuIndexGet()` döner.
+- **Mod B (`src/instrument.cpp`):**
+  - DKM'de `<symLib.h>` + `<sysSymTbl.h>` algılanır ve `symFind(sysSymTbl, &desc)` ile sembol isimleri çözülür.
+  - Dinamik RTP'de `<dlfcn.h>` (`dladdr`), statik RTP / sembolsüz hedeflerde ham adres (`?? 0x...`) basılır (host makinede `addr2line` / `llvm-symbolizer` ile çözülebilir).
+- **Saat ve RTOS Notu:**
+  - ARM64 RTP'de EL0 kullanıcı erişimi (`CNTKCTL_EL1`) kapalıysa `-DLAT_FORCE_CHRONO` ile `std::chrono::steady_clock` arka ucu zorlanabilir.
+  - Yüksek öncelikli gerçek zamanlı task'larda `calibrate()` ve `run_at_rate()` içindeki busy-wait döngülerinin alt öncelikli sistem/watchdog task'larını aç bırakmaması için ölçümü uygun öncelikli bir test task'ında çalıştırın.

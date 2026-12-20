@@ -1,0 +1,71 @@
+# `lat` Mimarisi ve Tasarım İlkeleri
+
+`lat` (Lumina), yüksek hassasiyetli gecikme (*latency*) ölçümü için tasarlanmış, çekirdeği **header-only** (C++17) bir ölçüm ve profilleme kütüphanesidir.
+
+---
+
+## 1. Temel Sıcak Yol (Hot Path) Kuralları
+
+Ölçüm kodunun kendisi ölçtüğü işi bozmamalıdır:
+1. **Ham tick kaydı:** Ölçüm döngüsü içinde `double` / bölme / `ns` dönüşümü yapılmaz; ham CPU sayaç farkı (`ticks_t`) kaydedilir, `ns` dönüşümü yalnızca raporlama anında yapılır.
+2. **Sıcak yolda sıfır `new`:** `Histogram<S>` ve `TimeSeries<S>` belleklerini ölçümden önce sabit boyutta ayırır.
+3. **Kilit ve false-sharing yok:** Çok thread'li profillemede (`LAT_SCOPE` ve Mod B) her thread yalnızca kendi `thread_local` histogramlarına yazar; birleştirme (`merge`) rapor anında yapılır.
+4. **Karamsar (conservative) raporlama:**
+   - Yüzdelikler kovanın **üst sınırını** (`highest_of`) döner; gecikme asla olduğundan iyi gösterilmez.
+   - Saat vergisi düzeltmesinde `p50` değil **`min`** çıkarılır; hiçbir örnek fazladan küçültülmez.
+
+---
+
+## 2. Bileşen Haritası
+
+| Başlık / Dosya | Görev | Bellek / Maliyet Notu |
+|---|---|---|
+| `include/lat/clock.hpp` | Taşınabilir sayaç (`rdtsc`+`lfence`, `cntvct_el0`+`isb`, `steady_clock`) + `calibrate()` | x86 kalibrasyon ister; ARM64 `cntfrq_el0` okur |
+| `include/lat/histogram.hpp` | Sabit bellekli log-lineer histogram (`Histogram<S>`) | `S=7` → 7.424 kova ≈ 58 KB, max göreli hata ≤ %0.78 |
+| `include/lat/overhead.hpp` | Boş `start()->stop()` vergisi ölçümü ve güvenli alt-sınır çıkarma | `correct(v)` taşmasız (`uint64_t`) |
+| `include/lat/compiler.hpp` | `do_not_optimize` ve `clobber_memory` | Yalnızca derleyici engeli (0 ek CPU komutu) |
+| `include/lat/cpu.hpp` | Çekirdek sabitleme (`pin_to_cpu`), P-core QoS, `current_cpu` | Linux, macOS, VxWorks 7 SMP/DKM |
+| `include/lat/bench.hpp` | Benchmark runner: warm-up, migration kontrolü, otomatik/elle batch | Mili-tick (`kSubTicks=1000`) alt-tick hassasiyeti |
+| `include/lat/scope.hpp` | Mod A: `LAT_SCOPE` / `LAT_FUNCTION` RAII profilleme | `-DLAT_DISABLE` ile sıfır maliyet |
+| `include/lat/rate.hpp` | Coordinated Omission: `run_at_rate` (`service` vs `response`) | `record_corrected` ile geçmiş veri kurtarma |
+| `include/lat/timeseries.hpp` | Zaman-dilimli gecikme kaydı (Time Series & 2D Heatmap) | `Histogram<4>` ≈ 7.8 KB/dilim |
+| `include/lat/export.hpp` | CSV ve JSON dışa aktarım (`LAT_OUTPUT`, `profile_save`) | 0 ns'ye kırpılan kovalar JSON'da birleştirilir |
+| `src/instrument.cpp` | Mod B: `-finstrument-functions` kancaları + `LAT_FLAMEGRAPH` | Exclusive `self_ticks` + O(1) yığın yolu tablosu |
+
+---
+
+## 3. Saat Arka Uçları ve Çözünürlük
+
+| Platform | Arka Uç | Tipik 1 Tick | Kalibrasyon |
+|---|---|---|---|
+| x86-64 (Linux / Windows / VxWorks) | `lfence; rdtsc; lfence` / `rdtscp; lfence` | ~0.3–0.5 ns | Gerekli (`calibrate()`) |
+| ARM64 (Apple M1/M2/M3) | `isb; mrs cntvct_el0; isb` | **41.7 ns** (24 MHz) | Gerekmez (`cntfrq_el0`) |
+| ARM64 (Apple M4 / modern Sunucu ARM) | `isb; mrs cntvct_el0; isb` | **1.0 ns** (1 GHz) | Gerekmez (`cntfrq_el0`) |
+| Diğer / `-DLAT_FORCE_CHRONO` | `std::chrono::steady_clock` | 1 ns (API) | Gerekmez |
+
+> **Kaba saatlerde kısa iş ölçümü:** 1 tick = 41.7 ns olan bir CPU'da 10 ns'lik işi tek tek ölçmek anlamlı dağılım vermez. `BenchOptions::batch = 0` (otomatik batch) örnek başına ≥ 100 tick olacak şekilde çağrıları gruplar; ancak ardışık çağrılar bağımsızsa CPU onları üst üste çalıştırarak *latency* yerine *throughput* ölçer ve tekil kuyruk sıçramaları ortalamaya karışır. Bu yüzden varsayılan `batch = 1`'dir.
+
+---
+
+## 4. İki Profilleme Modu: Mod A vs Mod B
+
+- **Mod A (`LAT_SCOPE` / `LAT_FUNCTION`):**
+  - İşaretlediğin fonksiyon ve blokları nanosaniye hassasiyetinde ölçer.
+  - `LAT_SCOPE("isim")` derleme zamanında sabit string literali bekler (`static const int` ile satır başına bir kez slot alır).
+  - `-DLAT_DISABLE` tanımlandığında tüm makrolar tamamen boşalır.
+- **Mod B (`-finstrument-functions` / `lat::instrument`):**
+  - Kaynak kodu değiştirmeden tüm fonksiyon çağrılarını yakalar; keşif haritası ve **Flame Graph** (`LAT_FLAMEGRAPH=stacks.folded`) için idealdir.
+  - Süreler kapsayıcıdır ve her alt çağrı ebeveynine dıştan ölçülen kanca vergisini (`hook_tax_ns`) ekler.
+  - Darboğaz adaylarını Mod B ile bulup kesin ölçümü Mod A ile yapmak önerilen iş akışıdır.
+
+---
+
+## 5. Platform Destek Matrisi
+
+| Özellik | Linux (GCC / Clang) | macOS (Apple Clang) | VxWorks 7 (RTP / DKM) |
+|---|:---:|:---:|:---:|
+| Çekirdek `lat::lat` (header-only) | Tam | Tam | Tam (C++17) |
+| `pin_to_cpu` | `pthread_setaffinity_np` | Yok (`prefer_performance_cores` QoS) | SMP: `taskCpuAffinitySet` |
+| `current_cpu` | `rdtscp` aux / `sched_getcpu` | `-1` | DKM: `vxCpuIndexGet` |
+| Mod B sembol çözümü | `dladdr` + `cxa_demangle` | `dladdr` + `cxa_demangle` | DKM: `symFind(sysSymTbl)`, RTP: `dladdr` / ham adres |
+| `LAT_BUILD_INSTRUMENT=OFF` | Destekli | Destekli | Önerilen (salt header-only) |

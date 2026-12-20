@@ -105,6 +105,8 @@ for (...) {
 lat::report_timeseries(ts);   // LAT_OUTPUT=ts.json varsa JSON yazar
 ```
 
+![zaman serisi ve heatmap](docs/timeseries_heatmap.png)
+
 ## Grafik, Etkileşimli HTML Rapor ve Flame Graph
 
 ```sh
@@ -188,3 +190,8 @@ cmake --install build-vx --prefix /hedef/prefix
 ```
 VxWorks 7 üzerinde `cpu.hpp` SMP çekirdek sabitleme (`taskCpuAffinitySet` / `vxCpuIndexGet`),
 Mod B ise DKM için `<symLib.h>` (`symFind`) ve sembolsüz hedefler için ham adres yedeği içerir.
+
+## Dokümantasyon
+- [Mimari ve Tasarım İlkeleri](docs/architecture.md) — saat arka uçları, histogram matematiği, Mod A vs Mod B, platform matrisi
+- [Görselleştirme ve Grafik Okuma Rehberi](docs/visualization.md) — HTML rapor, 6 PNG grafik türü, 2D Heatmap ve Mod B Flame Graph
+- [Kurulum ve Entegrasyon Rehberi](docs/integration.md) — `cmake --install`, `find_package`, `FetchContent` ve VxWorks 7 notları

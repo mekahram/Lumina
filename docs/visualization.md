@@ -1,0 +1,81 @@
+# Görselleştirme, HTML Rapor ve Grafik Okuma Rehberi
+
+`lat`, tek bir CLI aracıyla ([tools/plot_profile.py](../tools/plot_profile.py)) hem **hiçbir dış paket gerektirmeyen etkileşimli HTML/SVG raporlar** hem de `matplotlib` tabanlı yüksek çözünürlüklü PNG/SVG/PDF grafikleri üretir.
+
+---
+
+## 1. Hızlı Komut Özeti
+
+| Girdi | Komut | Çıktı | Dış Paket? |
+|---|---|---|---|
+| Profil / Bench JSON | `python3 tools/plot_profile.py out.json -o rapor.html` | 5 sekmeli etkileşimli HTML dashboard | **Hayır** |
+| 2 Sürüm Kıyas (JSON) | `python3 tools/plot_profile.py v0.json v1.json -o kiyas.html` | Otomatik **Speedup / Diff** sekmeli HTML | **Hayır** |
+| Zaman Serisi JSON | `python3 tools/plot_profile.py ts.json -o ts.html` | Etkileşimli Zaman Çizgisi + 2D Heatmap HTML | **Hayır** |
+| Mod B `.folded` | `python3 tools/plot_profile.py stacks.folded -o flame.html` | Tıkla-zoom + canlı arama Flame Graph HTML | **Hayır** |
+| Mod B `.folded` | `python3 tools/plot_profile.py stacks.folded -o flame.svg` | Saf vektör SVG Flame Graph | **Hayır** |
+| Profil / Bench JSON | `uv run --with matplotlib python3 tools/plot_profile.py out.json --kind <tür> -o out.png` | `percentile`, `hist`, `summary`, `breakdown`, `diff`, `all` | `matplotlib` |
+| Zaman Serisi JSON | `uv run --with matplotlib python3 tools/plot_profile.py ts.json --kind timeseries -o ts.png` | 2 panelli Zaman Serisi + 2D Heatmap PNG | `matplotlib` |
+
+---
+
+## 2. Örnek Çıktılar ve Nasıl Okunur?
+
+### A) Çok-Panelli Performans Panosu (`--kind all`)
+
+![lat Performans Panosu](dashboard_overview.png)
+
+1. **Yüzdelik Eğrisi ("Kaç Dokuz" — sol üst):**
+   - X ekseni logaritmik kuyruk ölçeğindedir: `0 → 90` örneklerin %90'ını, `99.9` sonrası ise en şanssız binde 1'i büyüteç altına alır.
+   - **Okuma kuralı:** Çizgi ne kadar **aşağıdaysa** kod o kadar hızlı; ne kadar **sağa kadar düz** kalıyorsa kuyruğu (p99/p99.9) o kadar kararlıdır.
+2. **Yüzdelik Aralıkları (`--kind summary` — sağ üst):**
+   - Her ölçümün `min → p50 → p90 → p99 → p99.9` açılımını tek satırda yan yana gösterir; ortalama iyi görünürken kuyruğu patlayan fonksiyonlar anında seçilir.
+3. **Darboğaz Kırılımı (`--kind breakdown` — alt iki panel):**
+   - Sol panel (`total_ns` Pareto) toplam zamanın hangi fonksiyonda harcandığını, sağ panel (`calls vs p99` baloncuk) az çağrılıp çok yavaş olanlarla çok çağrılıp toplamı domine edenleri ayırır.
+
+---
+
+### B) Zaman Serisi ve 2D Gecikme Isı Haritası (`--kind timeseries` / `--kind heatmap`)
+
+![Zaman Serisi ve 2D Heatmap](timeseries_heatmap.png)
+
+Tek bir özet histogram sıçramanın **ne zaman** olduğunu gizler. `lat::TimeSeries` zamanı sabit bellekli dilimlere böler:
+- **Üst panel:** `p50`, `p90`, `p99`, `p99.9` ve `max` çizgileri zaman ekseninde akar. Isınma fazı (`0–150 ms`) ve sonradan artan kuyruk anında görünür.
+- **Alt panel (2D Heatmap):** X = zaman, Y = gecikme (log), renk = örnek yoğunluğu (log ölçek).
+  - İki paralel parlak şerit görüyorsan (ör. `900–1200 ms` arası `~83 ns` ve `~330 ns`) sistem **iki modlu (bimodal)** çalışıyor demektir (ör. L1 hit vs L2 miss veya hızlı yol vs yavaş yol).
+  - Dikey ince bir sütun (ör. `~975 ms`) tekil bir OS kesmesi / GC / flush takılmasını gösterir.
+
+---
+
+### C) Coordinated Omission (`run_at_rate`)
+
+![Coordinated Omission](coordinated_omission.png)
+
+Sabit hızda gelen yükte bir takılma yaşandığında kuyruğa giren istekler *naive* (`service`) ölçümde kaybolur; planlanan başlangıçtan ölçülen `response` eğrisi gerçek kullanıcı gecikmesini gösterir.
+
+---
+
+### D) Mod B Flame Graph (`LAT_FLAMEGRAPH=stacks.folded`)
+
+[![Mod B Flame Graph](flamegraph.svg)](flamegraph.svg)
+
+- Her yatay kutunun genişliği o fonksiyonun **kapsayıcı toplam süresine** orantılıdır; kutuların tepesindeki açık yüzeyler ise o fonksiyonun kendi (**self / exclusive**) süresidir.
+- HTML sürümünde (`-o flame.html`) herhangi bir kareye tıklayarak **zoom** yapabilir, arama kutusuna fonksiyon adı yazarak (ör. `parse`) tüm eşleşen yolların toplam yüzdesini anlık görebilirsin.
+
+---
+
+## 3. Sürüm Karşılaştırma (Öncesi / Sonrası Speedup)
+
+Bir optimizasyon yapmadan önce `v0.json`, yaptıktan sonra `v1.json` üret:
+```sh
+LAT_OUTPUT=v0.json ./my_bench
+# ... optimizasyon ...
+LAT_OUTPUT=v1.json ./my_bench
+
+# Etkileşimli HTML (otomatik Speedup sekmesi açılır):
+python3 tools/plot_profile.py v0.json v1.json -o kiyas.html
+
+# PNG hızlanma grafiği (p50, p90, p99, p99.9 veya mean seçilebilir):
+uv run --with matplotlib python3 tools/plot_profile.py v0.json v1.json --kind diff --diff-metric 99 -o speedup.png
+```
+- **Yeşil / `> 1.0x`:** Hızlanma (ör. `3.80x`, `-73.7%`).
+- **Kırmızı / `< 1.0x`:** Regresyon (yavaşlama).
