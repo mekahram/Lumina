@@ -52,7 +52,7 @@ option(LAT_BUILD_TESTS "Build lat unit tests" ${LAT_IS_TOP_LEVEL})
 
 # --- Örnekler -------------------------------------------------------------
 if(LAT_BUILD_EXAMPLES)
-  foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo)
+  foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo timeseries_demo)
     add_executable(${ex} examples/${ex}.cpp)
     target_link_libraries(${ex} PRIVATE lat)
   endforeach()
@@ -69,7 +69,7 @@ endif()
 # --- Testler --------------------------------------------------------------
 if(LAT_BUILD_TESTS)
   enable_testing()
-  foreach(t clock histogram overhead scope export bench rate)
+  foreach(t clock histogram overhead scope export bench rate timeseries)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE lat)
     add_test(NAME ${t} COMMAND test_${t})
@@ -86,4 +86,10 @@ if(LAT_BUILD_TESTS)
   target_link_libraries(test_instrument PRIVATE lat)
   lat_enable_instrumentation(test_instrument)
   add_test(NAME instrument COMMAND test_instrument)
+
+  # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_FOUND)
+    add_test(NAME plot_tools COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plot.py)
+  endif()
 endif()

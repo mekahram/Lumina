@@ -18,9 +18,13 @@ static std::string slurp(const std::string& path) {
 }
 
 // Dış bağlantılı + noinline: dladdr sembol adını bulabilsin ve derleyici inline etmesin.
+// Kısa bir bağımlı zincir: kaba saatlerde bile (24 MHz) self_ticks > 0 olsun.
 LAT_NOINLINE int lat_test_leaf(int x) {
-    lat::do_not_optimize(x);
-    return x * 3 + 1;
+    std::uint64_t v = static_cast<std::uint64_t>(x) + 1ULL;
+    lat::do_not_optimize(v);
+    for (int i = 0; i < 40; ++i) v = (v ^ (v >> 29)) * 6364136223846793005ULL;
+    lat::do_not_optimize(v);
+    return static_cast<int>(v & 0xFFFFULL);
 }
 
 LAT_NOINLINE int lat_test_parent(int x) {
@@ -36,7 +40,9 @@ int main() {
     lat::do_not_optimize(acc);
 
     const std::string json = "lat_test_instr.json";
+    const std::string folded = "lat_test_instr.folded";
     setenv("LAT_OUTPUT", json.c_str(), 1);
+    setenv("LAT_FLAMEGRAPH", folded.c_str(), 1);
     setenv("LAT_INSTRUMENT_QUIET", "1", 1);
 
     std::FILE* sink = std::fopen("/dev/null", "w");
@@ -59,7 +65,15 @@ int main() {
     CHECK(pos_leaf != std::string::npos &&
           j.find("\"calls\": 1000", pos_leaf) != std::string::npos);
 
+    // Flame Graph (.folded): parent;leaf yığın hiyerarşisi üretilmiş olmalı.
+    std::string f = slurp(folded);
+    auto pos_fg = f.find("lat_test_parent");
+    CHECK(pos_fg != std::string::npos);
+    CHECK(f.find("lat_test_leaf", pos_fg) != std::string::npos);
+    CHECK(f.find(';') != std::string::npos);
+
     std::remove(json.c_str());
+    std::remove(folded.c_str());
     if (failures == 0) std::printf("OK: instrument testleri geçti\n");
     return failures == 0 ? 0 : 1;
 }

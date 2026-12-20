@@ -9,3 +9,4 @@
 #include "scope.hpp"
 #include "bench.hpp"
 #include "rate.hpp"
+#include "timeseries.hpp"

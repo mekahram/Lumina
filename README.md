@@ -89,11 +89,49 @@ Eski veriyi kurtarmak için: `hist.record_corrected(sure, beklenen_aralik)`.
 
 Aynı iş, aynı takılmalar: mavi (naive) p99'da 150 ns diyor, turuncu (doğru) 1 ms'ye yakın.
 
-## Grafik
+## Zaman Serisi & 2D Gecikme Isı Haritası (Heatmap)
+
+Tek bir histogram sıçramanın *ne zaman* olduğunu gizler. `lat::TimeSeries` zamanı
+sabit bellekli dilimlere böler (sıcak yolda `new` yok):
+```cpp
+lat::TimeSeries<> ts("piyasa_akis", conv, 25.0 /*ms/dilim*/, 120 /*max dilim*/, ov);
+ts.start();
+for (...) {
+    auto t0 = lat::Clock::start();
+    work();
+    auto t1 = lat::Clock::stop();
+    ts.record(t1, t1 - t0);
+}
+lat::report_timeseries(ts);   // LAT_OUTPUT=ts.json varsa JSON yazar
+```
+
+## Grafik, Etkileşimli HTML Rapor ve Flame Graph
 
 ```sh
 LAT_OUTPUT=co.json ./build/co_demo
-python3 tools/plot_profile.py co.json -o co.png      # pip install matplotlib
+
+# Tek-dosya etkileşimli HTML dashboard (matplotlib GEREKTİRMEZ, çevrimdışı açılır):
+python3 tools/plot_profile.py co.json -o rapor.html
+python3 tools/plot_profile.py v0.json v1.json -o kiyas.html   # otomatik Speedup sekmesi
+
+# Zaman Serisi + 2D Heatmap:
+LAT_OUTPUT=ts.json ./build/timeseries_demo
+python3 tools/plot_profile.py ts.json -o ts.html                        # etkileşimli TimeSeries + Heatmap
+python3 tools/plot_profile.py ts.json --kind timeseries -o ts.png       # PNG (matplotlib)
+python3 tools/plot_profile.py ts.json --kind heatmap -o heat.png        # sadece 2D Heatmap
+
+# Mod B Flame Graph (zoom + canlı arama, matplotlib GEREKTİRMEZ):
+LAT_FLAMEGRAPH=stacks.folded ./build/profile_demo_instr
+python3 tools/plot_profile.py stacks.folded -o flame.html               # etkileşimli HTML Flame Graph
+python3 tools/plot_profile.py stacks.folded -o flame.svg                # saf vektör SVG Flame Graph
+
+# PNG / SVG / PDF grafikleri (pip install matplotlib veya: uv run --with matplotlib ...):
+python3 tools/plot_profile.py co.json -o co.png                         # yüzdelik eğrisi (varsayılan)
+python3 tools/plot_profile.py co.json --kind hist -o hist.png           # PDF dağılım histogramı (bimodal tepeler)
+python3 tools/plot_profile.py co.json --kind summary -o summary.png     # min/p50/p90/p99/p99.9 aralıkları
+python3 tools/plot_profile.py co.json --kind breakdown -o break.png     # darboğaz Pareto + çağrı/p99 haritası
+python3 tools/plot_profile.py v0.json v1.json --kind diff -o diff.png   # sürüm hızlanma / regresyon
+python3 tools/plot_profile.py v0.json v1.json --kind all -o pano.png    # 4 panelli özet pano
 ```
 
 ## Derleme

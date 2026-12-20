@@ -25,10 +25,12 @@
 
 #include <cxxabi.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -40,12 +42,17 @@
 namespace {
 
 constexpr int kMaxDepth = 1024;
+constexpr int kMaxFlameDepth = 64;
 constexpr std::size_t kTableBits = 12;
 constexpr std::size_t kTableSize = std::size_t{1} << kTableBits;  // thread başına 4096 fonksiyon
+constexpr std::size_t kStackTableBits = 12;
+constexpr std::size_t kStackTableSize = std::size_t{1} << kStackTableBits;  // 4096 benzersiz yığın yolu
 
 struct Frame {
     void* fn;
     lat::ticks_t t0;
+    lat::ticks_t child_ticks;  // alt çağrılarda harcanan toplam tick (self_ticks hesabı için)
+    std::uint64_t path_hash;   // kök -> bu frame'e kadar çağrı yolu hash'i
 };
 
 struct FnSlot {
@@ -53,11 +60,21 @@ struct FnSlot {
     lat::Histogram<>* hist = nullptr;
 };
 
+struct StackSlot {
+    std::uint64_t hash = 0;    // 0 = boş slot
+    void** frames = nullptr;   // ilk görülüşte bir kez ayrılır
+    int depth = 0;
+    std::uint64_t calls = 0;
+    lat::ticks_t self_ticks = 0;
+};
+
 struct ThreadState {
     Frame stack[kMaxDepth];
     int depth = 0;
     FnSlot table[kTableSize];
+    StackSlot stacks[kStackTableSize];
     std::uint64_t dropped = 0;
+    std::uint64_t dropped_stacks = 0;
 };
 
 struct Global {
@@ -106,6 +123,50 @@ LAT_NO_INSTR lat::Histogram<>* lookup(ThreadState* s, void* fn) {
     return nullptr;  // tablo dolu
 }
 
+LAT_NO_INSTR std::uint64_t mix_stack_hash(std::uint64_t prev, void* fn) {
+    std::uint64_t x = prev ^ (reinterpret_cast<std::uintptr_t>(fn) + 0x9E3779B97F4A7C15ULL);
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    x ^= (x >> 31);
+    return x ? x : 1ULL;  // 0 = boş slot işareti
+}
+
+// Çağrı yolu -> exclusive (self) tick kaydı. Aynı yığın yolu ilk kez
+// görüldüğünde bir kez kopyalanır; sonraki geçişler O(1) toplamadır.
+LAT_NO_INSTR void record_stack(ThreadState* s, int depth, std::uint64_t hash,
+                               lat::ticks_t self_ticks) {
+    int n = depth < kMaxFlameDepth ? depth : kMaxFlameDepth;
+    std::size_t i = static_cast<std::size_t>(hash & (kStackTableSize - 1));
+    for (std::size_t probe = 0; probe < kStackTableSize;
+         ++probe, i = (i + 1) & (kStackTableSize - 1)) {
+        StackSlot& slot = s->stacks[i];
+        if (slot.hash == hash && slot.depth == n &&
+            slot.frames[n - 1] == s->stack[n - 1].fn) {
+            slot.self_ticks += self_ticks;
+            ++slot.calls;
+            return;
+        }
+        if (slot.hash == 0) {
+            auto* arr = new void*[static_cast<std::size_t>(n)];
+            for (int k = 0; k < n; ++k) arr[k] = s->stack[k].fn;
+            slot.frames = arr;
+            slot.depth = n;
+            slot.self_ticks = self_ticks;
+            slot.calls = 1;
+            slot.hash = hash;
+            return;
+        }
+    }
+    ++s->dropped_stacks;
+}
+
+LAT_NO_INSTR std::string sanitize_frame(std::string s) {
+    for (char& c : s) {
+        if (c == ';' || c == '\n' || c == '\r') c = '_';
+    }
+    return s;
+}
+
 LAT_NO_INSTR std::string symbol_name(void* fn) {
     Dl_info info{};
     if (dladdr(fn, &info) && info.dli_sname) {
@@ -139,7 +200,11 @@ LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
     ThreadState* s = state();
     int d = s->depth++;
     if (d < kMaxDepth) {
+        std::uint64_t parent_hash =
+            (d > 0) ? s->stack[d - 1].path_hash : 0xCBF29CE484222325ULL;
         s->stack[d].fn = fn;
+        s->stack[d].child_ticks = 0;
+        s->stack[d].path_hash = mix_stack_hash(parent_hash, fn);
         s->stack[d].t0 = lat::Clock::start();  // saat EN SON okunur
     }
     t_busy = false;
@@ -153,8 +218,13 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
     if (s->depth > 0) {
         int d = --s->depth;
         if (d < kMaxDepth && s->stack[d].fn == fn) {
-            if (auto* h = lookup(s, fn)) h->record(t1 - s->stack[d].t0);
+            lat::ticks_t total = t1 > s->stack[d].t0 ? (t1 - s->stack[d].t0) : 0;
+            lat::ticks_t self =
+                total > s->stack[d].child_ticks ? (total - s->stack[d].child_ticks) : 0;
+            if (d > 0) s->stack[d - 1].child_ticks += total;
+            if (auto* h = lookup(s, fn)) h->record(total);
             else ++s->dropped;
+            record_stack(s, d + 1, s->stack[d].path_hash, self);
         } else {
             ++s->dropped;  // eşleşmeyen çıkış (longjmp vb.)
         }
@@ -203,8 +273,10 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     std::lock_guard<std::mutex> lk(g.mu);
     std::unordered_map<void*, std::unique_ptr<Histogram<>>> merged;
     std::uint64_t dropped = 0;
+    std::uint64_t dropped_stacks = 0;
     for (ThreadState* s : g.threads) {
         dropped += s->dropped;
+        dropped_stacks += s->dropped_stacks;
         for (auto& slot : s->table) {
             if (!slot.fn) continue;
             auto& m = merged[slot.fn];
@@ -214,8 +286,16 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     }
     merged.erase(dummy);
 
+    // Sembol önbelleği: dladdr + demangle her fonksiyon için bir kez çalışsın.
+    std::unordered_map<void*, std::string> sym_cache;
+    auto resolve = [&](void* fn) -> const std::string& {
+        auto it = sym_cache.find(fn);
+        if (it == sym_cache.end()) it = sym_cache.emplace(fn, sanitize_frame(symbol_name(fn))).first;
+        return it->second;
+    };
+
     std::vector<ProfileEntry> entries;
-    for (auto& [fn, h] : merged) entries.push_back({symbol_name(fn), std::move(h)});
+    for (auto& [fn, h] : merged) entries.push_back({resolve(fn), std::move(h)});
 
     std::fprintf(out, "\n== lat profil (-finstrument-functions) | saat: %s, %.3f GHz ==\n",
                  Clock::name, conv.ghz());
@@ -224,8 +304,46 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     print_profile(entries, conv, ov.min, out);
     write_profile_from_env(entries, conv, ov.min,
                            ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
-    if (dropped) std::fprintf(out, "(%llu olcum atlandi: derinlik/tablo limiti)\n",
-                              static_cast<unsigned long long>(dropped));
+
+    // LAT_FLAMEGRAPH=stacks.folded verilmişse Brendan Gregg folded-stack çıktısı yaz.
+    if (const char* fg_path = std::getenv("LAT_FLAMEGRAPH"); fg_path && *fg_path) {
+        std::map<std::string, ticks_t> folded;
+        for (ThreadState* s : g.threads) {
+            for (const auto& slot : s->stacks) {
+                if (slot.hash == 0 || slot.depth <= 0 || slot.self_ticks == 0) continue;
+                bool has_dummy = false;
+                for (int k = 0; k < slot.depth; ++k) {
+                    if (slot.frames[k] == dummy) { has_dummy = true; break; }
+                }
+                if (has_dummy) continue;
+                std::string path;
+                for (int k = 0; k < slot.depth; ++k) {
+                    if (k > 0) path += ';';
+                    path += resolve(slot.frames[k]);
+                }
+                folded[path] += slot.self_ticks;
+            }
+        }
+        std::FILE* fg = std::fopen(fg_path, "w");
+        bool ok = false;
+        if (fg) {
+            for (const auto& [path, ticks] : folded) {
+                auto ns = static_cast<unsigned long long>(conv.to_ns(ticks) + 0.5);
+                if (ns > 0) std::fprintf(fg, "%s %llu\n", path.c_str(), ns);
+            }
+            ok = std::fclose(fg) == 0;
+        }
+        std::fprintf(stderr,
+                     ok ? "lat: flamegraph (folded) yazildi -> %s\n"
+                        : "lat: HATA, flamegraph yazilamadi -> %s\n",
+                     fg_path);
+    }
+
+    if (dropped || dropped_stacks) {
+        std::fprintf(out, "(%llu olcum, %llu yigin yolu atlandi: derinlik/tablo limiti)\n",
+                     static_cast<unsigned long long>(dropped),
+                     static_cast<unsigned long long>(dropped_stacks));
+    }
     t_busy = false;
 }
 
