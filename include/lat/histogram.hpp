@@ -111,6 +111,7 @@ public:
     }
 
     std::uint64_t count() const noexcept { return count_; }
+    std::uint64_t total() const noexcept { return sum_; }   // tüm değerlerin toplamı
     std::uint64_t min() const noexcept { return count_ ? min_ : 0; }
     std::uint64_t max() const noexcept { return max_; }
     double mean() const noexcept {

@@ -7,30 +7,61 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+find_package(Threads REQUIRED)
+include(CheckCXXCompilerFlag)
+
 # Header-only kütüphane: derlenecek bir şey yok, sadece include yolu.
 add_library(lat INTERFACE)
 target_include_directories(lat INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(lat INTERFACE Threads::Threads)
 
+# --- Mod B: -finstrument-functions kancaları ---------------------------------
+# Bu kütüphanenin KENDİSİ enstrümante edilmeden derlenir.
+add_library(lat_instrument STATIC src/instrument.cpp)
+target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
+
+check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLINING)
+
+# Kullanım: lat_enable_instrumentation(hedefim)
+function(lat_enable_instrumentation target)
+  if(LAT_HAS_AFTER_INLINING)
+    # Clang: kancaları inline'lamadan SONRA ekle -> inline edilen küçük
+    # fonksiyonlar ölçülmez, optimizasyon bozulmaz.
+    target_compile_options(${target} PRIVATE -finstrument-functions-after-inlining)
+  else()
+    # GCC: standart kütüphaneyi ve lat başlıklarını hariç tut.
+    target_compile_options(${target} PRIVATE -finstrument-functions
+      "-finstrument-functions-exclude-file-list=/usr/include,/usr/lib,${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include/lat")
+  endif()
+  # dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
+  set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(${target} PRIVATE lat_instrument)
+endfunction()
+
+# --- Örnekler -------------------------------------------------------------
 foreach(ex clock_demo histogram_demo overhead_demo)
   add_executable(${ex} examples/${ex}.cpp)
   target_link_libraries(${ex} PRIVATE lat)
 endforeach()
 
-enable_testing()
-add_executable(test_clock tests/test_clock.cpp)
-target_link_libraries(test_clock PRIVATE lat)
-add_test(NAME clock COMMAND test_clock)
+# Aynı kod, iki mod:
+add_executable(profile_demo_scope examples/profile_demo.cpp)
+target_link_libraries(profile_demo_scope PRIVATE lat)
 
-# Aynı testin chrono arka ucuyla çalışan kopyası (her platformda yedek yol test edilsin).
+add_executable(profile_demo_instr examples/profile_demo.cpp)
+target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
+lat_enable_instrumentation(profile_demo_instr)
+
+# --- Testler --------------------------------------------------------------
+enable_testing()
+foreach(t clock histogram overhead scope)
+  add_executable(test_${t} tests/test_${t}.cpp)
+  target_link_libraries(test_${t} PRIVATE lat)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+
+# Clock testinin chrono arka ucuyla çalışan kopyası (yedek yol da test edilsin).
 add_executable(test_clock_chrono tests/test_clock.cpp)
 target_link_libraries(test_clock_chrono PRIVATE lat)
 target_compile_definitions(test_clock_chrono PRIVATE LAT_FORCE_CHRONO)
 add_test(NAME clock_chrono COMMAND test_clock_chrono)
-
-add_executable(test_histogram tests/test_histogram.cpp)
-target_link_libraries(test_histogram PRIVATE lat)
-add_test(NAME histogram COMMAND test_histogram)
-
-add_executable(test_overhead tests/test_overhead.cpp)
-target_link_libraries(test_overhead PRIVATE lat)
-add_test(NAME overhead COMMAND test_overhead)
