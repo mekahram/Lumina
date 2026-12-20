@@ -4,7 +4,7 @@ Header-only. Adım adım birlikte geliştiriyoruz.
 
 ## Yol haritası
 1. **Saat (clock)** — x86 `rdtsc`+`lfence`, ARM64 `cntvct_el0`+`isb`, `chrono` yedeği; TSC kalibrasyonu  ✅
-2. **Histogram** — sabit bellekli (HdrHistogram benzeri), sıcak yolda `new` yok; p50/p99/p99.9/p99.99/max
+2. **Histogram** — sabit bellekli (HdrHistogram benzeri), sıcak yolda `new` yok; p50/p99/p99.9/p99.99/max  ✅
 3. **Overhead** — ölçüm maliyetini ölç ve raporla (istersen çıkar)
 4. **Benchmark runner** — warm-up, `DoNotOptimize` / `ClobberMemory`, CPU pinning, aux core-id kontrolü
 5. **Coordinated omission** — sabit hızlı (rate) yük üretip "olması gereken başlangıç"tan ölçmek
