@@ -61,6 +61,8 @@ def sample_json(scale: float = 1.0, name_suffix: str = "") -> dict:
 
 def main():
     # 1) percentile_curve: boş / sıfır koruması ve monoton x
+    assert plot_profile.percentile_curve([[100, 1], [110, 0]])[1] == [100]
+    assert plot_profile._short("same_prefix_" * 5 + "tail").endswith("tail")
     assert plot_profile.percentile_curve([]) == ([], [])
     assert plot_profile.percentile_curve([[0.0, 0]]) == ([], [])
     xs, ys = plot_profile.percentile_curve([[100.0, 90], [200.0, 9], [500.0, 1]])
@@ -96,8 +98,10 @@ def main():
             text=True,
             check=True,
         )
-        assert "yazildi (HTML)" in res.stdout
+        assert "Wrote (HTML)" in res.stdout
         html = out_html.read_text(encoding="utf-8")
+        assert '<html lang="en">' in html and "Latency by percentile" in html
+        assert 'id="search"' in html and "Top 6 by total time" in html
         assert "<!DOCTYPE html>" in html
         assert "evil<\\/script><tag>" in html
         assert "evil</script>" not in html
@@ -136,7 +140,9 @@ def main():
             capture_output=True, text=True, check=True,
         )
         assert "TimeSeries HTML" in res_ts.stdout
-        assert "svgHeat" in out_ts_html.read_text(encoding="utf-8")
+        ts_html = out_ts_html.read_text(encoding="utf-8")
+        assert "svgHeat" in ts_html and "Latency over time" in ts_html
+        assert '<html lang="en">' in ts_html
 
         # 6) Flame Graph (.folded) -> ağaç + SVG + etkileşimli HTML CLI testi
         p_fg = Path(td) / "stacks.folded"

@@ -1,14 +1,4 @@
-"""Tek-dosya, bağımlılıksız etkileşimli lat HTML performans raporu üretici.
-
-Harici kütüphane (matplotlib, CDN vb.) gerektirmez; tarayıcıda çevrimdışı açılır.
-İçerik:
-  - Özet kartları ve sıralanabilir/filtrelenebilir metrik tablosu
-  - Etkileşimli Yüzdelik Eğrisi ("kaç dokuz", log/lineer Y, hover tooltip)
-  - Dağılım Histogramı (PDF — bimodal tepeleri net görmek için p99.5 otomatik zoom + log/lineer)
-  - Yatay Yüzdelik Aralık Kıyaslaması (min / p50 / p90 / p99 / p99.9)
-  - Profil Darboğaz Kırılımı (total_ns Pareto + calls vs p99 baloncuk grafiği)
-  - 2+ dosya verildiğinde otomatik Öncesi/Sonrası Hızlanma (Diff & Speedup) paneli
-"""
+"""Offline performance reports with embedded SVG charts and data."""
 import json
 from pathlib import Path
 
@@ -18,7 +8,7 @@ def _safe_json_for_script(obj) -> str:
     return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
 
 
-def build_html_report(datasets: list, title: str = "lat Performans Raporu") -> str:
+def build_html_report(datasets: list, title: str = "lat Performance Report") -> str:
     """datasets: [{'label': str, 'meta': dict, 'entries': list}, ...] -> HTML metni."""
     payload = _safe_json_for_script({"title": title, "datasets": datasets})
     safe_title = (
@@ -30,12 +20,12 @@ def build_html_report(datasets: list, title: str = "lat Performans Raporu") -> s
     return _HTML_TEMPLATE.replace("__TITLE__", safe_title).replace("__PAYLOAD__", payload)
 
 
-def write_html_report(datasets: list, output_path: str, title: str = "lat Performans Raporu") -> None:
+def write_html_report(datasets: list, output_path: str, title: str = "lat Performance Report") -> None:
     html = build_html_report(datasets, title=title)
     Path(output_path).write_text(html, encoding="utf-8")
 
 
-def build_timeseries_html(ts_data: dict, title: str = "lat Zaman Serisi & Heatmap") -> str:
+def build_timeseries_html(ts_data: dict, title: str = "lat Time Series & Heatmap") -> str:
     """mode='timeseries' JSON verisinden etkileşimli Latency-over-Time + 2D Heatmap HTML üretir."""
     payload = _safe_json_for_script({"title": title, "ts": ts_data})
     safe_title = (
@@ -47,30 +37,115 @@ def build_timeseries_html(ts_data: dict, title: str = "lat Zaman Serisi & Heatma
     return _TS_HTML_TEMPLATE.replace("__TITLE__", safe_title).replace("__PAYLOAD__", payload)
 
 
-def write_timeseries_html(ts_data: dict, output_path: str, title: str = "lat Zaman Serisi & Heatmap") -> None:
+def write_timeseries_html(ts_data: dict, output_path: str, title: str = "lat Time Series & Heatmap") -> None:
     html = build_timeseries_html(ts_data, title=title)
     Path(output_path).write_text(html, encoding="utf-8")
 
 
+_AXIS_JS = r"""
+function fmtNs(ns) {
+  if (!Number.isFinite(ns)) return "–";
+  const unit = ns >= 1e6 ? 1e6 : ns >= 1000 ? 1000 : 1;
+  return Number((ns / unit).toPrecision(7)) + (unit === 1 ? " ns" : unit === 1000 ? " µs" : " ms");
+}
+
+// Pad in display space, so tightly clustered samples still fill the plot.
+function axis(min, max, log, steps = 5, margin = .08) {
+  const transform = v => log ? Math.log10(Math.max(.1, v)) : v;
+  const inverse = v => log ? 10 ** v : v;
+  const a = transform(min), b = Math.max(a, transform(max));
+  const pad = (b - a) * margin || (log ? .04 : Math.max(.1, a * .05));
+  const lo = log ? a - pad : Math.max(0, a - pad);
+  const span = b + pad - lo;
+  // Prefer round ticks, keeping enough digits to distinguish narrow ranges.
+  const ticks = [];
+  if (log && span >= .7) {
+    const step = Math.ceil(span / (steps + 1));
+    for (let p = Math.ceil(lo); p <= lo + span; p += step) ticks.push(10 ** p);
+    if (ticks.length < 3) {
+      ticks.length = 0;
+      for (let i = 0; i <= steps; i++) ticks.push(inverse(lo + span * i / steps));
+    }
+  } else {
+    const low = inverse(lo), high = inverse(lo + span);
+    const raw = (high - low) / steps;
+    const base = 10 ** Math.floor(Math.log10(raw));
+    const step = base * ([1, 2, 2.5, 5].find(n => n * base >= raw) || 10);
+    for (let i = 0; i <= steps; i++) {
+      const tick = (Math.ceil(low / step) + i) * step;
+      if (tick > high) break;
+      ticks.push(tick);
+    }
+  }
+  return {
+    scale: v => (transform(v) - lo) / span,
+    ticks,
+  };
+}
+
+function shortName(name, length) {
+  const left = Math.floor(length / 2);
+  return name.length <= length ? name : name.slice(0, left) + "…" + name.slice(1 + left - length);
+}
+"""
+
+_REPORT_STYLE = r"""
+body { accent-color:#76baff; font-variant-numeric:tabular-nums; }
+.card .label { text-transform:uppercase; font-size:11px; font-weight:700; letter-spacing:.09em; }
+.card:nth-child(3) .value { color:#77beff; }
+.card:last-child .value { color:#ff6170; }
+.panel-head h2 { border-left:3px solid #347fff; padding-left:10px; }
+.panel, .table-panel { box-shadow:inset 0 1px #455771; }
+.card + .card { border-left:1px solid var(--border); }
+.cards { gap:0; border-bottom:1px solid var(--border); padding-bottom:16px; }
+.card { background:none; border:0; border-radius:0; padding:4px 12px; min-width:0; }
+.card .value { font-size:25px; letter-spacing:-.04em; color:#e8eef8; }
+.card .sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.panel, .table-panel { border-radius:5px; overflow:auto; }
+.panel-head h2, .table-panel h2 { font-size:20px; letter-spacing:-.035em; }
+svg.chart { border:0; min-width:860px; }
+.grid-2 svg.chart { min-width:500px; }
+.controls, .controls label, select { max-width:100%; }
+.legend { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr)); max-height:108px; overflow:auto; }
+.legend-item { color:var(--text); min-width:0; height:30px; }
+.legend-item span:last-child { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.legend-item.hidden .swatch { background:transparent !important; border:1px solid var(--muted); }
+#seriesTools { margin-bottom:16px; }
+#seriesTools input { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; }
+#seriesTools input::placeholder { color:var(--muted); }
+#seriesTools button:hover { border-color:#60bcff; }
+.tooltip, .tt { overflow-wrap:anywhere; max-width:min(420px,90vw); }
+.tt-row span:last-child { white-space:nowrap; }
+@media(max-width:640px) {
+  .wrap { padding:16px 10px; }
+  .cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .card, .card + .card { padding:0; border-left:none; }
+  .card .value { font-size:21px; }
+  .tabs { flex-wrap:nowrap; overflow:auto; white-space:nowrap; }
+  .panel { padding:12px; }
+}
+"""
+
 _HTML_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
 :root {
-  --bg: #0f1117;
-  --surface: #171a23;
-  --surface-2: #1f2430;
-  --border: #2a3040;
-  --text: #e6ebf5;
-  --muted: #8b95ab;
-  --accent: #5b9bff;
-  --good: #34d399;
-  --bad: #f87171;
-  --warn: #fbbf24;
-  --grid: #252b3a;
+  color-scheme:dark;
+  --bg: #090e17;
+  --surface: #101824;
+  --surface-2: #1c283b;
+  --border: #344359;
+  --text: #e8eef8;
+  --muted: #a6b5cc;
+  --accent: #488aff;
+  --good: #60bcff;
+  --bad: #ff5362;
+  --warn: #d2dceb;
+  --grid: #263447;
 }
 * { box-sizing: border-box; }
 body {
@@ -95,12 +170,11 @@ header {
   padding-bottom: 16px;
   margin-bottom: 20px;
 }
-header h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+header h1::before {
+  content:""; display:inline-block; width:.22em; height:.75em; transform:skewX(-17deg);
+  background:#fa3348; box-shadow:.31em 0 #3078ff, .62em 0 #b5c3d9; margin-right:1em;
 }
+header h1 { margin:0; font: italic 850 clamp(22px, 3vw, 32px) system-ui, sans-serif; text-transform:uppercase; letter-spacing:-.04em; }
 .meta-pills {
   display: flex;
   flex-wrap: wrap;
@@ -112,7 +186,7 @@ header h1 {
   color: var(--muted);
   font-size: 12px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 4px;
 }
 .pill strong { color: var(--text); font-weight: 600; }
 
@@ -139,23 +213,15 @@ header h1 {
   margin-bottom: 16px;
 }
 .tab {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  padding: 8px 14px;
-  border-radius: 8px;
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  transition: all 0.15s;
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--muted);
+  padding: 10px 12px;
+  font: 650 14px  system-ui, sans-serif;
 }
-.tab:hover { color: var(--text); border-color: #3e475e; }
-.tab.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #0b1020;
-  font-weight: 650;
-}
+.tab:hover, .tab.active { color: #76baff; border-color: #f32c43; }
 
 .panel {
   display: none;
@@ -220,7 +286,7 @@ label.toggle {
   user-select: none;
   transition: opacity 0.15s;
 }
-.legend-item.hidden { opacity: 0.35; text-decoration: line-through; }
+.legend-item.hidden { background: transparent; color: var(--muted); }
 .swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
 
 .chart-box {
@@ -232,13 +298,13 @@ svg.chart {
   display: block;
   width: 100%;
   height: auto;
-  background: #13161f;
+  background: #101824;
   border-radius: 8px;
   border: 1px solid var(--border);
 }
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -246,18 +312,18 @@ svg.chart {
   position: fixed;
   pointer-events: none;
   z-index: 9999;
-  background: rgba(15, 17, 23, 0.96);
-  border: 1px solid #3f4a63;
+  background: #101824;
+  border: 1px solid #344359;
   border-radius: 8px;
   padding: 8px 11px;
   font-size: 12px;
   color: var(--text);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  box-shadow: 0 8px 24px rgba(0,0,0,.42);
   display: none;
   max-width: 340px;
   font-variant-numeric: tabular-nums;
 }
-.tooltip .tt-title { font-weight: 650; margin-bottom: 4px; color: #fff; }
+.tooltip .tt-title { font-weight: 650; margin-bottom: 4px; color: #76baff; }
 .tooltip .tt-row { display: flex; justify-content: space-between; gap: 14px; }
 .tooltip .tt-k { color: var(--muted); }
 
@@ -296,13 +362,13 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
 .badge {
   display: inline-block;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
 }
-.badge.good { background: rgba(52, 211, 153, 0.14); color: var(--good); }
+.badge.good { background: rgba(50,121,240,.18); color: var(--good); }
 .badge.bad { background: rgba(248, 113, 113, 0.14); color: var(--bad); }
-</style>
+""" + _REPORT_STYLE + r"""</style>
 </head>
 <body>
 <div class="wrap">
@@ -316,23 +382,32 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <section class="cards" id="summaryCards"></section>
 
   <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="percentile">Yüzdelik Eğrisi</button>
-    <button class="tab" data-tab="hist">Dağılım Histogramı (PDF)</button>
-    <button class="tab" data-tab="summary">Yüzdelik Aralıkları</button>
-    <button class="tab" data-tab="breakdown">Darboğaz Kırılımı</button>
-    <button class="tab" data-tab="diff" id="diffTabBtn" style="display:none">Öncesi / Sonrası (Speedup)</button>
+    <button class="tab active" data-tab="percentile">Percentiles</button>
+    <button class="tab" data-tab="hist">Histogram</button>
+    <button class="tab" data-tab="summary">Ranges</button>
+    <button class="tab" data-tab="breakdown">Bottlenecks</button>
+    <button class="tab" data-tab="diff" id="diffTabBtn" style="display:none">Compare runs</button>
   </nav>
 
-  <div class="legend" id="globalLegend"></div>
+  <div id="seriesTools">
+    <div class="controls">
+      <input type="search" id="search" placeholder="Find a function" aria-label="Find a function">
+      <button class="btn" id="top">Top 6 by total time</button>
+      <button class="btn" id="all">Show all</button>
+      <button class="btn" id="clear">Clear selection</button>
+      <span id="count" aria-live="polite"></span>
+    </div>
+    <div class="legend" id="globalLegend"></div>
+  </div>
 
   <section class="panel active" id="panel-percentile">
     <div class="panel-head">
       <div>
-        <h2>Gecikme Yüzdelik Eğrisi (Kaç Dokuz)</h2>
-        <p class="panel-desc">Çizgi ne kadar aşağıdaysa o kadar hızlı; sağa doğru ne kadar düz kalıyorsa kuyruğu (p99/p99.9) o kadar kararlıdır.</p>
+        <h2>Latency by percentile</h2>
+        <p class="panel-desc">Lower curves indicate faster calls. A steep rise on the right reveals slower requests in the tail.</p>
       </div>
       <div class="controls">
-        <label class="toggle"><input type="checkbox" id="pctLogY" checked> Log Y ekseni</label>
+        <label class="toggle"><input type="checkbox" id="pctLogY" checked> Log Y</label>
       </div>
     </div>
     <div class="chart-box"><svg class="chart" id="svgPercentile" viewBox="0 0 1100 480"></svg></div>
@@ -341,12 +416,12 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <section class="panel" id="panel-hist">
     <div class="panel-head">
       <div>
-        <h2>Dağılım Histogramı (PDF — Kümeleme &amp; İki Modlu Tepeler)</h2>
-        <p class="panel-desc">Gecikmelerin tam nerede yığıldığını gösterir. Otomatik p99.5 zoom, tek bir uç sıçramanın ana dağılımı ezmesini engeller.</p>
+        <h2>Latency distribution</h2>
+        <p class="panel-desc">Focus on the first 99.5% of samples to see where most calls cluster.</p>
       </div>
       <div class="controls">
-        <label>Giriş: <select id="histSelect"></select></label>
-        <label class="toggle"><input type="checkbox" id="histZoom" checked> p99.5'e odaklan</label>
+        <label>Function <select id="histSelect"></select></label>
+        <label class="toggle"><input type="checkbox" id="histZoom" checked> Focus on p99.5</label>
         <label class="toggle"><input type="checkbox" id="histLogY"> Log Y</label>
       </div>
     </div>
@@ -356,12 +431,12 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <section class="panel" id="panel-summary">
     <div class="panel-head">
       <div>
-        <h2>Yüzdelik Aralık Kıyaslaması (min ─ p50 ━ p90 ━ p99 ── p99.9)</h2>
-        <p class="panel-desc">Her girişin normal süresi (p50) ile kuyruk açılmasını tek bakışta kıyaslayın.</p>
+        <h2>Latency by function</h2>
+        <p class="panel-desc">Compare the median with the slowest calls. Stacked dots indicate similar values.</p>
       </div>
       <div class="controls">
-        <label class="toggle"><input type="checkbox" id="sumLogX" checked> Log X ekseni</label>
-        <label class="toggle"><input type="checkbox" id="sumShowMax"> max göster</label>
+        <label class="toggle"><input type="checkbox" id="sumLogX" checked> Log X</label>
+        <label class="toggle"><input type="checkbox" id="sumShowMax"> Show maximum</label>
       </div>
     </div>
     <div class="chart-box"><svg class="chart" id="svgSummary" viewBox="0 0 1100 420"></svg></div>
@@ -370,8 +445,8 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <section class="panel" id="panel-breakdown">
     <div class="panel-head">
       <div>
-        <h2>Darboğaz Kırılımı &amp; Çağrı-Gecikme Haritası</h2>
-        <p class="panel-desc">Sol: toplam zaman payı (Pareto). Sağ: çağrı sayısı vs p99 gecikme (baloncuk büyüklüğü = toplam süre).</p>
+        <h2>Where time is spent</h2>
+        <p class="panel-desc">Bars show the top 12 shares of selected time. Larger circles indicate more total time.</p>
       </div>
     </div>
     <div class="grid-2">
@@ -383,19 +458,19 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <section class="panel" id="panel-diff">
     <div class="panel-head">
       <div>
-        <h2>Sürüm Karşılaştırma / Hızlanma (Diff &amp; Speedup)</h2>
-        <p class="panel-desc">İki JSON çıktısındaki aynı isimli ölçümlerin hızlanma katı (1.0x üzeri yeşil = daha hızlı).</p>
+        <h2>Performance by run</h2>
+        <p class="panel-desc">A speedup above 1× means the candidate took less time than the baseline.</p>
       </div>
       <div class="controls">
-        <label>Baz: <select id="diffBase"></select></label>
-        <label>Yeni: <select id="diffCand"></select></label>
-        <label>Metrik:
+        <label>Baseline <select id="diffBase"></select></label>
+        <label>Candidate <select id="diffCand"></select></label>
+        <label>Metric
           <select id="diffMetric">
             <option value="50">p50</option>
             <option value="90">p90</option>
             <option value="99" selected>p99</option>
             <option value="99.9">p99.9</option>
-            <option value="mean">ortalama</option>
+            <option value="mean">mean</option>
           </select>
         </label>
       </div>
@@ -405,7 +480,7 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   </section>
 
   <section class="table-panel">
-    <h2>Tüm Ölçümler</h2>
+    <h2>All measurements</h2>
     <table id="metricsTable"></table>
   </section>
 </div>
@@ -413,12 +488,8 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
 
 <script>
 const DATA = __PAYLOAD__;
-const COLORS = [
-  "#5b9bff", "#fb923c", "#34d399", "#f87171", "#c084fc",
-  "#38bdf8", "#facc15", "#f472b6", "#2dd4bf", "#a3e635"
-];
+const COLORS = ["#448aff", "#ff505d", "#e1e7f0", "#75d5ff", "#ffa6a5", "#94a6c0"];
 
-// Tüm serileri düzleştir
 const multiFile = DATA.datasets.length > 1;
 const SERIES = [];
 DATA.datasets.forEach((ds, di) => {
@@ -430,20 +501,14 @@ DATA.datasets.forEach((ds, di) => {
       dsLabel: ds.label,
       rawName: e.name,
       label: multiFile ? `${ds.label}: ${e.name}` : e.name,
-      color: COLORS[idx % COLORS.length],
+      color: null,
       hidden: false,
       entry: e,
     });
   });
 });
 
-function fmtNs(ns) {
-  if (!isFinite(ns)) return "-";
-  if (ns >= 1e6) return (ns / 1e6).toFixed(2) + " ms";
-  if (ns >= 1e3) return (ns / 1e3).toFixed(2) + " µs";
-  return ns.toFixed(1) + " ns";
-}
-function fmtInt(n) { return Math.round(n).toLocaleString("tr-TR"); }
+""" + _AXIS_JS + r"""function fmtInt(n) { return Math.round(n).toLocaleString("en-US"); }
 
 function el(tag, attrs = {}, text = null) {
   const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -494,14 +559,13 @@ function bucketPercentile(buckets, targetP) {
   return buckets[buckets.length - 1][0];
 }
 
-// --- Üst meta & kartlar ---
 function renderHeader() {
   const pills = document.getElementById("metaPills");
   DATA.datasets.forEach((ds) => {
     const m = ds.meta || {};
     const p = document.createElement("span");
     p.className = "pill";
-    p.innerHTML = `<strong>${ds.label}</strong> · ${m.mode || "?"} · ${m.clock || "?"} (${(m.ghz || 0).toFixed(3)} GHz) · vergi ${(m.overhead_ns || 0).toFixed(1)} ns`;
+    p.textContent = `${ds.label} · ${m.mode || "?"} · ${m.clock || "?"} (${(m.ghz || 0).toFixed(3)} GHz) · overhead ${(m.overhead_ns || 0).toFixed(1)} ns`;
     pills.appendChild(p);
   });
 
@@ -510,10 +574,10 @@ function renderHeader() {
   const fastest = SERIES.reduce((best, s) => !best || s.entry.percentiles_ns["50"] < best.entry.percentiles_ns["50"] ? s : best, null);
   const worstTail = SERIES.reduce((best, s) => !best || s.entry.percentiles_ns["99.9"] > best.entry.percentiles_ns["99.9"] ? s : best, null);
   const items = [
-    ["Ölçüm Girişi", String(SERIES.length), `${DATA.datasets.length} dosya`],
-    ["Toplam Çağrı", fmtInt(totalCalls), "tüm seriler"],
-    ["En Düşük p50", fastest ? fmtNs(fastest.entry.percentiles_ns["50"]) : "-", fastest ? fastest.label : ""],
-    ["En Yüksek p99.9", worstTail ? fmtNs(worstTail.entry.percentiles_ns["99.9"]) : "-", worstTail ? worstTail.label : ""],
+    ["Functions", String(SERIES.length), `${DATA.datasets.length} input file${DATA.datasets.length === 1 ? "" : "s"}`],
+    ["Total calls", fmtInt(totalCalls), "across all functions"],
+    ["Lowest p50", fastest ? fmtNs(fastest.entry.percentiles_ns["50"]) : "-", fastest ? fastest.label : ""],
+    ["Highest p99.9", worstTail ? fmtNs(worstTail.entry.percentiles_ns["99.9"]) : "-", worstTail ? worstTail.label : ""],
   ];
   items.forEach(([lbl, val, sub]) => {
     const d = document.createElement("div");
@@ -526,18 +590,50 @@ function renderHeader() {
   });
 }
 
-// --- Global Legend ---
+const search = document.getElementById("search");
+const ranked = [...SERIES].sort((a, b) => b.entry.total_ns - a.entry.total_ns);
+ranked.forEach((s, i) => { s.color = COLORS[i % COLORS.length]; });
+function selectSeries(list) {
+  const chosen = new Set(list);
+  SERIES.forEach(s => { s.hidden = !chosen.has(s); });
+  renderLegend();
+  renderAllCharts();
+}
+document.getElementById("top").onclick = () => { search.value = ""; selectSeries(ranked.slice(0, 6)); };
+document.getElementById("all").onclick = () => { search.value = ""; selectSeries(SERIES); };
+document.getElementById("clear").onclick = () => { search.value = ""; selectSeries([]); };
+search.oninput = () => {
+  const query = search.value.trim().toLowerCase();
+  selectSeries(SERIES.filter(s => s.label.toLowerCase().includes(query)));
+};
+if (ranked.length > 8) ranked.slice(6).forEach(s => { s.hidden = true; });
+
 function renderLegend() {
   const box = document.getElementById("globalLegend");
   box.innerHTML = "";
-  SERIES.forEach((s) => {
-    const item = document.createElement("span");
+  const count = SERIES.filter(s => !s.hidden).length;
+  document.getElementById("count").textContent = `${count} / ${SERIES.length} selected`;
+  ranked.forEach((s) => {
+    if (!s.label.toLowerCase().includes(search.value.trim().toLowerCase())) return;
+    const item = document.createElement("button");
+    item.setAttribute("aria-pressed", !s.hidden);
+    item.title = s.label;
+    item.onmouseenter = () => {
+      document.querySelectorAll("#svgPercentile [data-series]").forEach(path => {
+        const active = Number(path.dataset.series) === s.idx;
+        path.style.opacity = s.hidden || active ? 1 : .12;
+        path.style.strokeWidth = active ? "3.5" : "";
+      });
+    };
+    item.onmouseleave = () => {
+      document.querySelectorAll("#svgPercentile [data-series]").forEach(path => { path.style.opacity = ""; path.style.strokeWidth = ""; });
+    };
     item.className = "legend-item" + (s.hidden ? " hidden" : "");
     const sw = document.createElement("span");
     sw.className = "swatch";
     sw.style.background = s.color;
     const tx = document.createElement("span");
-    tx.textContent = `${s.label} (n=${fmtInt(s.entry.calls)})`;
+    tx.textContent = `${shortName(s.label, 38)} (n=${fmtInt(s.entry.calls)})`;
     item.appendChild(sw);
     item.appendChild(tx);
     item.onclick = () => {
@@ -549,18 +645,18 @@ function renderLegend() {
   });
 }
 
-// --- 1) Yüzdelik Eğrisi ---
+// --- 1) Percentiles ---
 function renderPercentile() {
   const svg = document.getElementById("svgPercentile");
   svg.innerHTML = "";
   const W = 1100, H = 480;
-  const pad = { l: 82, r: 28, t: 24, b: 48 };
+  const pad = { l: 100, r: 60, t: 24, b: 48 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
   const logY = document.getElementById("pctLogY").checked;
 
-  const visible = SERIES.filter((s) => !s.hidden && (s.entry.buckets || []).length > 0);
+  const visible = ranked.filter((s) => !s.hidden && (s.entry.buckets || []).some(b => b[1] > 0));
   if (!visible.length) {
-    svg.appendChild(el("text", { x: W / 2, y: H / 2, fill: "#8b95ab", "text-anchor": "middle" }, "Görünür veri yok"));
+    svg.appendChild(el("text", { x: W / 2, y: H / 2, fill: "#a6b5cc", "text-anchor": "middle" }, "No data to display"));
     return;
   }
 
@@ -571,6 +667,7 @@ function renderPercentile() {
     let seen = 0;
     const pts = [];
     for (const [upper, count] of buckets) {
+      if (!count) continue;
       seen += count;
       let p = seen / total;
       const rawP = p * 100;
@@ -588,46 +685,39 @@ function renderPercentile() {
   const maxPowX = Math.ceil(Math.log10(maxX));
   const xScale = (x) => pad.l + (Math.log10(Math.max(1, x)) / Math.max(1, maxPowX)) * pw;
 
-  const yLo = logY ? Math.pow(10, Math.floor(Math.log10(Math.max(0.1, minY)))) : 0;
-  const yHi = logY ? Math.pow(10, Math.ceil(Math.log10(Math.max(1, maxY)))) : maxY * 1.08;
-  const yScale = (y) => {
-    if (logY) {
-      const f = (Math.log10(Math.max(yLo, y)) - Math.log10(yLo)) / Math.max(1e-6, Math.log10(yHi) - Math.log10(yLo));
-      return pad.t + ph * (1 - f);
-    }
-    return pad.t + ph * (1 - (y - yLo) / Math.max(1e-6, yHi - yLo));
-  };
+  const yAxis = axis(minY, maxY, logY);
+  const yScale = y => pad.t + ph * (1 - yAxis.scale(y));
 
   // X grid & ticks
   for (let k = 0; k <= maxPowX; ++k) {
     const x = xScale(Math.pow(10, k));
-    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#252b3a" }));
+    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
     const lbl = k === 0 ? "0%" : k === 1 ? "90%" : k === 2 ? "99%" : "99." + "9".repeat(k - 2) + "%";
-    svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, lbl));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, lbl));
   }
-  svg.appendChild(el("text", { x: pad.l + pw / 2, y: H - 8, fill: "#8b95ab", "font-size": 12, "text-anchor": "middle" }, "Yüzdelik (log kuyruk ölçeği)"));
+  svg.appendChild(el("text", { x: pad.l + pw / 2, y: H - 8, fill: "#a6b5cc", "font-size": 12, "text-anchor": "middle" }, "Percentile (log tail scale)"));
 
   // Y grid & ticks
-  const yTicks = [];
-  if (logY) {
-    for (let p = Math.floor(Math.log10(yLo)); p <= Math.ceil(Math.log10(yHi)); ++p) yTicks.push(Math.pow(10, p));
-  } else {
-    for (let i = 0; i <= 5; ++i) yTicks.push(yLo + (yHi - yLo) * (i / 5));
-  }
+  const yTicks = yAxis.ticks;
   yTicks.forEach((yv) => {
     const y = yScale(yv);
-    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "#252b3a" }));
-    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#8b95ab", "font-size": 11, "text-anchor": "end" }, fmtNs(yv)));
+    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "#263447" }));
+    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#a6b5cc", "font-size": 11, "text-anchor": "end" }, fmtNs(yv)));
   });
 
   // Curves + hover markers
   curves.forEach(({ s, pts }) => {
     const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xScale(p.x).toFixed(1)},${yScale(p.y).toFixed(1)}`).join(" ");
-    svg.appendChild(el("path", { d, fill: "none", stroke: s.color, "stroke-width": 2.1 }));
+    const attrs = { "data-series": s.idx, fill: "none", stroke: s.color, "stroke-width": 2.2 };
+    if (pts.length === 1) {
+      svg.appendChild(el("circle", { ...attrs, cx:xScale(pts[0].x), cy:yScale(pts[0].y), r:4 }));
+    } else {
+      svg.appendChild(el("path", { ...attrs, d }));
+    }
   });
 
   // Interactive crosshair
-  const vline = el("line", { x1: 0, y1: pad.t, x2: 0, y2: pad.t + ph, stroke: "#5b9bff", "stroke-dasharray": "4,3", opacity: 0 });
+  const vline = el("line", { x1: 0, y1: pad.t, x2: 0, y2: pad.t + ph, stroke: "#488aff", "stroke-dasharray": "4,3", opacity: 0 });
   svg.appendChild(vline);
   const overlay = el("rect", { x: pad.l, y: pad.t, width: pw, height: ph, fill: "transparent" });
   overlay.addEventListener("mousemove", (ev) => {
@@ -640,23 +730,24 @@ function renderPercentile() {
     vline.setAttribute("x2", mx);
     vline.setAttribute("opacity", "0.75");
 
-    const rows = curves.map(({ s, pts }) => {
+    const rows = curves.slice(0, 8).map(({ s, pts }) => {
       let best = pts[pts.length - 1];
       for (const p of pts) { if (p.x >= xVal) { best = p; break; } }
-      return [s.label, fmtNs(best.upper)];
+      return [shortName(s.label, 34), fmtNs(best.upper)];
     });
-    showTooltip(ev, `Yüzdelik ≈ p${pct.toFixed(pct >= 99 ? 3 : 1)}`, rows);
+    if (curves.length > 8) rows.push(["Other functions", "+" + (curves.length - 8)]);
+    showTooltip(ev, `Percentile ≈ p${pct.toFixed(pct >= 99 ? 3 : 1)}`, rows);
   });
   overlay.addEventListener("mouseleave", () => { vline.setAttribute("opacity", "0"); hideTooltip(); });
   svg.appendChild(overlay);
 }
 
-// --- 2) Dağılım Histogramı (PDF) ---
+// --- 2) Histogram ---
 function renderHist() {
   const svg = document.getElementById("svgHist");
   svg.innerHTML = "";
   const W = 1100, H = 440;
-  const pad = { l: 74, r: 28, t: 28, b: 50 };
+  const pad = { l: 90, r: 56, t: 42, b: 50 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
 
   const sel = document.getElementById("histSelect");
@@ -671,7 +762,6 @@ function renderHist() {
   const p995 = bucketPercentile(buckets, 99.5);
   const xMax = Math.max(xMin + 1, zoom ? p995 * 1.03 : s.entry.max_ns * 1.02);
 
-  // Eşit genişlikli 64 kutuya yeniden grupla (böylece log-kova genişliği tepeyi çarpıtmaz)
   const nBins = 64;
   const step = (xMax - xMin) / nBins;
   const bins = new Array(nBins).fill(0);
@@ -698,14 +788,14 @@ function renderHist() {
   for (let i = 0; i <= 5; ++i) {
     const xv = xMin + (xMax - xMin) * (i / 5);
     const x = xScale(xv);
-    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#252b3a" }));
-    svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, fmtNs(xv)));
+    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, fmtNs(xv)));
   }
   for (let i = 0; i <= 4; ++i) {
     const cv = logY ? Math.pow(10, Math.log10(maxCount + 1) * (i / 4)) - 1 : maxCount * (i / 4);
     const y = yScale(cv);
-    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "#252b3a" }));
-    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#8b95ab", "font-size": 11, "text-anchor": "end" }, fmtInt(cv)));
+    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "#263447" }));
+    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#a6b5cc", "font-size": 11, "text-anchor": "end" }, fmtInt(cv)));
   }
 
   // Bars
@@ -720,8 +810,8 @@ function renderHist() {
     rect.addEventListener("mousemove", (ev) => {
       rect.setAttribute("opacity", "1");
       showTooltip(ev, s.label, [
-        ["Aralık", `${fmtNs(lo)} – ${fmtNs(hi)}`],
-        ["Örnek sayısı", `${fmtInt(c)} (%${((c / total) * 100).toFixed(2)})`],
+        ["Range", `${fmtNs(lo)} – ${fmtNs(hi)}`],
+        ["Samples", `${fmtInt(c)} (${((c / total) * 100).toFixed(2)}%)`],
       ]);
     });
     rect.addEventListener("mouseleave", () => { rect.setAttribute("opacity", "0.85"); hideTooltip(); });
@@ -730,31 +820,30 @@ function renderHist() {
 
   // p50 / p99 markers
   [
-    ["p50", s.entry.percentiles_ns["50"], "#34d399"],
-    ["p99", s.entry.percentiles_ns["99"], "#fbbf24"],
-  ].forEach(([lbl, val, col]) => {
+    ["p50", s.entry.percentiles_ns["50"], "#60bcff"],
+    ["p99", s.entry.percentiles_ns["99"], "#ff5362"],
+  ].forEach(([lbl, val, col], i) => {
     if (val < xMin || val > xMax) return;
     const x = xScale(val);
     svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: col, "stroke-width": 1.6, "stroke-dasharray": "5,4" }));
-    svg.appendChild(el("text", { x: x + 4, y: pad.t + 14, fill: col, "font-size": 11.5, "font-weight": 600 }, `${lbl}: ${fmtNs(val)}`));
+    svg.appendChild(el("text", { x: pad.l + i * 165, y: 22, fill: col, "font-size": 11.5, "font-weight": 600 }, `${lbl}: ${fmtNs(val)}`));
   });
 
   if (tailCount > 0) {
     svg.appendChild(el("text", {
-      x: pad.l + pw - 6, y: pad.t + 14, fill: "#f87171", "font-size": 11.5, "text-anchor": "end"
-    }, `zoom dışı kuyruk: ${fmtInt(tailCount)} örnek (max ${fmtNs(s.entry.max_ns)})`));
+      x: pad.l + pw - 6, y: 22, fill: "#ff5362", "font-size": 11.5, "text-anchor": "end"
+    }, `Outside range ${fmtInt(tailCount)} samples (max ${fmtNs(s.entry.max_ns)})`));
   }
 }
 
-// --- 3) Yüzdelik Aralık Kıyaslaması (Range / Dumbbell) ---
 function renderSummary() {
   const svg = document.getElementById("svgSummary");
   svg.innerHTML = "";
   const visible = SERIES.filter((s) => !s.hidden);
-  const rowH = 44;
+  const rowH = 56;
   const W = 1100, H = Math.max(220, 86 + visible.length * rowH);
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const pad = { l: 250, r: 40, t: 32, b: 46 };
+  const pad = { l: 250, r: 60, t: 32, b: 46 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
 
   if (!visible.length) return;
@@ -764,60 +853,49 @@ function renderSummary() {
   let minV = Infinity, maxV = 0;
   visible.forEach((s) => {
     const e = s.entry;
-    minV = Math.min(minV, Math.max(0.1, e.min_ns));
+    minV = Math.min(minV, e.min_ns);
     const hi = showMax ? e.max_ns : e.percentiles_ns["99.9"];
     maxV = Math.max(maxV, hi);
   });
-  const xLo = logX ? Math.pow(10, Math.floor(Math.log10(Math.max(0.1, minV)))) : 0;
-  const xHi = logX ? Math.pow(10, Math.ceil(Math.log10(Math.max(1, maxV)))) : maxV * 1.08;
-  const xScale = (v) => {
-    if (logX) {
-      const f = (Math.log10(Math.max(xLo, v)) - Math.log10(xLo)) / Math.max(1e-6, Math.log10(xHi) - Math.log10(xLo));
-      return pad.l + f * pw;
-    }
-    return pad.l + ((v - xLo) / Math.max(1e-6, xHi - xLo)) * pw;
-  };
+  const xAxis = axis(minV, maxV, logX);
+  const xScale = x => pad.l + pw * xAxis.scale(x);
 
   // Grid
-  const xTicks = [];
-  if (logX) {
-    for (let p = Math.floor(Math.log10(xLo)); p <= Math.ceil(Math.log10(xHi)); ++p) xTicks.push(Math.pow(10, p));
-  } else {
-    for (let i = 0; i <= 5; ++i) xTicks.push(xLo + (xHi - xLo) * (i / 5));
-  }
+  const xTicks = xAxis.ticks;
   xTicks.forEach((xv) => {
     const x = xScale(xv);
-    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#252b3a" }));
-    svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, fmtNs(xv)));
+    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, fmtNs(xv)));
   });
 
   // Mini legend inside chart
-  const lItems = [["p50", "#34d399"], ["p90", "#5b9bff"], ["p99", "#fbbf24"], ["p99.9", "#f87171"]];
-  if (showMax) lItems.push(["max", "#c084fc"]);
+  const lItems = [["p50", "#60bcff"], ["p90", "#488aff"], ["p99", "#d2dceb"], ["p99.9", "#ff5362"]];
+  if (showMax) lItems.push(["max", "#ffa3a8"]);
   lItems.forEach(([txt, col], idx) => {
     const lx = pad.l + idx * 78;
     svg.appendChild(el("circle", { cx: lx, cy: 14, r: 4.5, fill: col }));
-    svg.appendChild(el("text", { x: lx + 9, y: 18, fill: "#c5cde0", "font-size": 11.5 }, txt));
+    svg.appendChild(el("text", { x: lx + 9, y: 18, fill: "#e8eef8", "font-size": 11.5 }, txt));
   });
 
   visible.forEach((s, idx) => {
     const e = s.entry, p = e.percentiles_ns;
     const cy = pad.t + idx * rowH + rowH / 2;
-    const lbl = s.label.length > 34 ? s.label.slice(0, 31) + "..." : s.label;
-    svg.appendChild(el("text", { x: pad.l - 12, y: cy + 4, fill: "#e6ebf5", "font-size": 12, "text-anchor": "end" }, lbl));
+    const lbl = shortName(s.label, 28);
+    svg.appendChild(el("text", { x: pad.l - 12, y: cy + 4, fill: "#e8eef8", "font-size": 12, "text-anchor": "end" }, lbl));
 
-    const xMin = xScale(Math.max(xLo, e.min_ns));
+    const xMin = xScale(e.min_ns);
     const x50 = xScale(p["50"]), x90 = xScale(p["90"]), x99 = xScale(p["99"]), x999 = xScale(p["99.9"]);
     const xEnd = showMax ? xScale(e.max_ns) : x999;
 
-    // İnce çizgi min -> p99.9 (veya max)
-    svg.appendChild(el("line", { x1: xMin, y1: cy, x2: xEnd, y2: cy, stroke: "#3b445b", "stroke-width": 2 }));
-    // Kalın bant p50 -> p99
+    svg.appendChild(el("line", { x1: xMin, y1: cy, x2: xEnd, y2: cy, stroke: "#657690", "stroke-width": 2 }));
+
     svg.appendChild(el("line", { x1: x50, y1: cy, x2: x99, y2: cy, stroke: s.color, "stroke-width": 7, "stroke-linecap": "round", opacity: 0.7 }));
 
-    const dots = [[x50, "#34d399"], [x90, "#5b9bff"], [x99, "#fbbf24"], [x999, "#f87171"]];
-    if (showMax) dots.push([xScale(e.max_ns), "#c084fc"]);
-    dots.forEach(([cx, col]) => svg.appendChild(el("circle", { cx, cy, r: 4.5, fill: col, stroke: "#13161f", "stroke-width": 1.2 })));
+    const dots = [[x50, "#60bcff"], [x90, "#488aff"], [x99, "#d2dceb"], [x999, "#ff5362"]];
+    if (showMax) dots.push([xScale(e.max_ns), "#ffa3a8"]);
+    const crowded = dots.some(([x], i) => i && Math.abs(x - dots[i-1][0]) < 10);
+    dots.forEach(([cx, col], i) => svg.appendChild(el("circle", {
+      cx, cy: crowded ? cy + (i - (dots.length - 1) / 2) * 10 : cy, r: 4.5, fill: col, stroke: "#101824", "stroke-width": 1.2 })));
 
     const hit = el("rect", { x: pad.l, y: cy - rowH / 2, width: pw, height: rowH, fill: "transparent" });
     hit.addEventListener("mousemove", (ev) => {
@@ -831,7 +909,7 @@ function renderSummary() {
   });
 }
 
-// --- 4) Darboğaz Kırılımı (Pareto + Calls vs p99 Scatter) ---
+// --- 4) Bottlenecks (Pareto + Calls vs p99 Scatter) ---
 function renderBreakdown() {
   const visible = SERIES.filter((s) => !s.hidden);
   const svgP = document.getElementById("svgPareto");
@@ -840,14 +918,14 @@ function renderBreakdown() {
   svgS.innerHTML = "";
   if (!visible.length) return;
 
-  // Sol: Pareto bar (total_ns)
+  // Pareto bars (total_ns)
   const sorted = [...visible].sort((a, b) => b.entry.total_ns - a.entry.total_ns).slice(0, 12);
-  const totalSum = sorted.reduce((a, s) => a + s.entry.total_ns, 0) || 1;
+  const totalSum = visible.reduce((a, s) => a + s.entry.total_ns, 0) || 1;
   const maxTot = sorted[0].entry.total_ns || 1;
   const W = 560, H = 400;
-  const pad = { l: 175, r: 78, t: 28, b: 36 };
+  const pad = { l: 175, r: 134, t: 28, b: 36 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
-  svgP.appendChild(el("text", { x: pad.l, y: 16, fill: "#c5cde0", "font-size": 12.5, "font-weight": 600 }, "Toplam Süre Payı (total_ns)"));
+  svgP.appendChild(el("text", { x: pad.l, y: 16, fill: "#e8eef8", "font-size": 12.5, "font-weight": 600 }, "Share of total time"));
 
   const rowH = ph / sorted.length;
   sorted.forEach((s, i) => {
@@ -856,75 +934,98 @@ function renderBreakdown() {
     const cy = y + rowH / 2;
     const bw = (s.entry.total_ns / maxTot) * pw;
     const share = (s.entry.total_ns / totalSum) * 100;
-    const lbl = s.label.length > 24 ? s.label.slice(0, 21) + "..." : s.label;
-    svgP.appendChild(el("text", { x: pad.l - 8, y: cy + 4, fill: "#e6ebf5", "font-size": 11, "text-anchor": "end" }, lbl));
-    const r = el("rect", { x: pad.l, y: cy - bh / 2, width: Math.max(2, bw), height: bh, fill: s.color, rx: 3, opacity: 0.88 });
+    const lbl = shortName(s.label, 20);
+    svgP.appendChild(el("text", { x: pad.l - 8, y: cy + 4, fill: "#e8eef8", "font-size": 11, "text-anchor": "end" }, lbl));
+    const r = el("rect", { x: pad.l, y: cy - bh / 2, width: bw, height: bh, fill: s.color, rx: 3, opacity: 0.88 });
     r.addEventListener("mousemove", (ev) => {
       showTooltip(ev, s.label, [
-        ["Toplam süre", fmtNs(s.entry.total_ns)],
-        ["Pay", `%${share.toFixed(1)}`],
-        ["Çağrı", fmtInt(s.entry.calls)],
+        ["Total time", fmtNs(s.entry.total_ns)],
+        ["Share", `${share.toFixed(1)}%`],
+        ["Calls", fmtInt(s.entry.calls)],
       ]);
     });
     r.addEventListener("mouseleave", hideTooltip);
     svgP.appendChild(r);
-    svgP.appendChild(el("text", { x: pad.l + bw + 6, y: cy + 4, fill: "#8b95ab", "font-size": 10.5 }, `%${share.toFixed(1)} (${fmtNs(s.entry.total_ns)})`));
+    svgP.appendChild(el("text", { x: pad.l + bw + 6, y: cy + 4, fill: "#a6b5cc", "font-size": 10.5 }, `${share.toFixed(1)}% (${fmtNs(s.entry.total_ns)})`));
   });
 
-  // Sağ: Scatter (X = calls, Y = p99, R = total_ns)
-  const sp = { l: 68, r: 24, t: 28, b: 44 };
+  const sp = { l: 96, r: 44, t: 28, b: 44 };
   const sw = W - sp.l - sp.r, sh = H - sp.t - sp.b;
-  svgS.appendChild(el("text", { x: sp.l, y: 16, fill: "#c5cde0", "font-size": 12.5, "font-weight": 600 }, "Çağrı Sayısı vs p99 (Boyut = Toplam Süre)"));
+  svgS.appendChild(el("text", { x: sp.l, y: 16, fill: "#e8eef8", "font-size": 12.5, "font-weight": 600 }, "Calls vs. p99 latency"));
 
   const callsVals = visible.map((s) => Math.max(1, s.entry.calls));
   const p99Vals = visible.map((s) => Math.max(0.1, s.entry.percentiles_ns["99"]));
-  const cLo = Math.pow(10, Math.floor(Math.log10(Math.min(...callsVals))));
-  const cHi = Math.pow(10, Math.ceil(Math.log10(Math.max(...callsVals) * 1.5)));
-  const yLo = Math.pow(10, Math.floor(Math.log10(Math.min(...p99Vals))));
-  const yHi = Math.pow(10, Math.ceil(Math.log10(Math.max(...p99Vals) * 1.5)));
+  const calls = axis(Math.min(...callsVals), Math.max(...callsVals), true, 4, .14);
+  const latency = axis(Math.min(...p99Vals), Math.max(...p99Vals), true, 5, .14);
+  const sx = c => sp.l + sw * calls.scale(c);
+  const sy = y => sp.t + sh * (1 - latency.scale(y));
+  calls.ticks.forEach(v => {
+    const x = sx(v);
+    svgS.appendChild(el("line", { x1:x, y1:sp.t, x2:x, y2:sp.t+sh, stroke:"#263447" }));
+    svgS.appendChild(el("text", { x, y:sp.t+sh+18, fill:"#a6b5cc", "font-size":11, "text-anchor":"middle" }, String(+v.toPrecision(7))));
+  });
+  latency.ticks.forEach(v => {
+    const y = sy(v);
+    svgS.appendChild(el("line", { x1:sp.l, y1:y, x2:sp.l+sw, y2:y, stroke:"#263447" }));
+    svgS.appendChild(el("text", { x:sp.l-8, y:y+4, fill:"#a6b5cc", "font-size":11, "text-anchor":"end" }, fmtNs(v)));
+  });
+  svgS.appendChild(el("text", { x:sp.l+sw/2, y:H-8, fill:"#a6b5cc", "font-size":11, "text-anchor":"middle" }, "Calls (log)"));
 
-  const sx = (c) => {
-    const den = Math.log10(cHi) - Math.log10(cLo);
-    return den < 1e-6 ? sp.l + sw / 2 : sp.l + ((Math.log10(Math.max(cLo, c)) - Math.log10(cLo)) / den) * sw;
-  };
-  const sy = (y) => {
-    const den = Math.log10(yHi) - Math.log10(yLo);
-    return den < 1e-6 ? sp.t + sh / 2 : sp.t + sh * (1 - (Math.log10(Math.max(yLo, y)) - Math.log10(yLo)) / den);
-  };
-
-  for (let p = Math.floor(Math.log10(cLo)); p <= Math.ceil(Math.log10(cHi)); ++p) {
-    const x = sx(Math.pow(10, p));
-    svgS.appendChild(el("line", { x1: x, y1: sp.t, x2: x, y2: sp.t + sh, stroke: "#252b3a" }));
-    svgS.appendChild(el("text", { x, y: sp.t + sh + 18, fill: "#8b95ab", "font-size": 10.5, "text-anchor": "middle" }, `10^${p}`));
-  }
-  for (let p = Math.floor(Math.log10(yLo)); p <= Math.ceil(Math.log10(yHi)); ++p) {
-    const y = sy(Math.pow(10, p));
-    svgS.appendChild(el("line", { x1: sp.l, y1: y, x2: sp.l + sw, y2: y, stroke: "#252b3a" }));
-    svgS.appendChild(el("text", { x: sp.l - 8, y: y + 4, fill: "#8b95ab", "font-size": 10.5, "text-anchor": "end" }, fmtNs(Math.pow(10, p))));
-  }
-  svgS.appendChild(el("text", { x: sp.l + sw / 2, y: H - 8, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, "Çağrı sayısı (log)"));
-
-  visible.forEach((s) => {
+  const clusters = new Map();
+  visible.forEach(s => {
+    const key = [s.entry.calls, s.entry.percentiles_ns["99"]].join("/");
+    if (!clusters.has(key)) clusters.set(key, []);
+    clusters.get(key).push(s);
+  });
+  // Scale all circles equally when several centers share a 40 px cell.
+  const density = new Map();
+  let peak = 1;
+  clusters.forEach(([{entry}]) => {
+    const cell = [sx(Math.max(1, entry.calls)), sy(entry.percentiles_ns["99"])]
+      .map(v => Math.floor(v / 40)).join("/");
+    const count = (density.get(cell) || 0) + 1;
+    density.set(cell, count);
+    peak = Math.max(peak, count);
+  });
+  const radius = Math.max(3, 19 / peak);
+  clusters.forEach(group => {
+    const s = group.reduce((a,b) => a.entry.total_ns > b.entry.total_ns ? a : b);
     const e = s.entry;
     const cx = sx(Math.max(1, e.calls));
     const cy = sy(Math.max(0.1, e.percentiles_ns["99"]));
-    const r = 6 + 18 * Math.sqrt(e.total_ns / maxTot);
-    const circ = el("circle", { cx, cy, r, fill: s.color, opacity: 0.65, stroke: s.color, "stroke-width": 1.6 });
+    const r = Math.max(2, radius * Math.sqrt(e.total_ns / maxTot));
+    const circ = el("circle", { cx, cy, r, fill: s.color, opacity: 0.65, stroke: s.color, "stroke-width": .8 });
     circ.addEventListener("mousemove", (ev) => {
       circ.setAttribute("opacity", "0.95");
+      if (group.length > 1) {
+        const rows = group.slice(0, 6).map(item => [shortName(item.label, 36), fmtNs(item.entry.total_ns)]);
+        if (group.length > 6) rows.push(["Other functions", "+" + (group.length - 6)]);
+        showTooltip(ev, `${group.length} functions · ${fmtInt(e.calls)} calls · p99 ${fmtNs(e.percentiles_ns["99"])}`, rows);
+        return;
+      }
       showTooltip(ev, s.label, [
-        ["Çağrı", fmtInt(e.calls)],
+        ["Calls", fmtInt(e.calls)],
         ["p50", fmtNs(e.percentiles_ns["50"])],
         ["p99", fmtNs(e.percentiles_ns["99"])],
-        ["Toplam", fmtNs(e.total_ns)],
+        ["Total", fmtNs(e.total_ns)],
       ]);
     });
     circ.addEventListener("mouseleave", () => { circ.setAttribute("opacity", "0.65"); hideTooltip(); });
     svgS.appendChild(circ);
+    if (group.length > 1) {
+      svgS.appendChild(el("text", {x:cx, y:cy+4, "text-anchor":"middle", "font-size":11,
+        "pointer-events":"none", fill:"#e8eef8", stroke:"#101824", "stroke-width":3,
+        "paint-order":"stroke"}, String(group.length)));
+    }
   });
 }
 
 // --- 5) Diff / Speedup ---
+function formatChange(speedup, pct) {
+  const change = Number(pct.toPrecision(3));
+  return `${Number(speedup.toPrecision(5))}× (${change > 0 ? "+" : ""}${change}%)`;
+}
+
 function metricVal(entry, key) {
   return key === "mean" ? entry.mean_ns : entry.percentiles_ns[key];
 }
@@ -954,38 +1055,40 @@ function renderDiff() {
   const pad = { l: 250, r: 160, t: 26, b: 36 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
 
+  document.getElementById("diffTable").replaceChildren();
   if (!pairs.length) {
-    svg.appendChild(el("text", { x: W / 2, y: H / 2, fill: "#8b95ab", "text-anchor": "middle" }, "İki dosyada ortak isimli giriş bulunamadı"));
+    svg.appendChild(el("text", { x: W / 2, y: H / 2, fill: "#a6b5cc", "text-anchor": "middle" }, "No matching functions in these runs"));
     return;
   }
 
-  const maxLog = Math.max(0.4, ...pairs.map((p) => Math.abs(Math.log2(Math.max(0.05, p.speedup)))));
+  const maxLog = pairs.reduce((largest, p) =>
+    Math.max(largest, Math.abs(Math.log2(Math.max(.05, p.speedup)))), 0) || 1;
   const xZero = pad.l + pw / 2;
   const xScale = (sp) => xZero + (Math.log2(Math.max(0.05, sp)) / (maxLog * 1.15)) * (pw / 2);
 
-  svg.appendChild(el("line", { x1: xZero, y1: pad.t, x2: xZero, y2: pad.t + ph, stroke: "#8b95ab", "stroke-dasharray": "4,3" }));
-  svg.appendChild(el("text", { x: xZero, y: pad.t + ph + 20, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, "1.0x (değişim yok)"));
-  svg.appendChild(el("text", { x: pad.l + pw - 4, y: pad.t - 8, fill: "#34d399", "font-size": 11.5, "text-anchor": "end" }, "Daha hızlı →"));
-  svg.appendChild(el("text", { x: pad.l + 4, y: pad.t - 8, fill: "#f87171", "font-size": 11.5 }, "← Daha yavaş"));
+  svg.appendChild(el("line", { x1: xZero, y1: pad.t, x2: xZero, y2: pad.t + ph, stroke: "#a6b5cc", "stroke-dasharray": "4,3" }));
+  svg.appendChild(el("text", { x: xZero, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, "1.0x (no change)"));
+  svg.appendChild(el("text", { x: pad.l + pw - 4, y: pad.t - 8, fill: "#60bcff", "font-size": 11.5, "text-anchor": "end" }, "Faster →"));
+  svg.appendChild(el("text", { x: pad.l + 4, y: pad.t - 8, fill: "#ff5362", "font-size": 11.5 }, "← Slower"));
 
   pairs.forEach((p, i) => {
     const cy = pad.t + i * rowH + rowH / 2;
     const x = xScale(p.speedup);
-    const col = p.speedup >= 1.03 ? "#34d399" : p.speedup <= 0.97 ? "#f87171" : "#8b95ab";
-    const lbl = p.name.length > 34 ? p.name.slice(0, 31) + "..." : p.name;
-    svg.appendChild(el("text", { x: pad.l - 12, y: cy + 4, fill: "#e6ebf5", "font-size": 12, "text-anchor": "end" }, lbl));
-    const bx = Math.min(xZero, x), bw = Math.max(3, Math.abs(x - xZero));
+    const col = p.speedup >= 1.03 ? "#60bcff" : p.speedup <= 0.97 ? "#ff5362" : "#a6b5cc";
+    const lbl = shortName(p.name, 28);
+    svg.appendChild(el("text", { x: pad.l - 12, y: cy + 4, fill: "#e8eef8", "font-size": 12, "text-anchor": "end" }, lbl));
+    const bx = Math.min(xZero, x), bw = Math.abs(x - xZero);
     const bar = el("rect", { x: bx, y: cy - 11, width: bw, height: 22, fill: col, rx: 3, opacity: 0.85 });
     bar.addEventListener("mousemove", (ev) => {
-      showTooltip(ev, `${p.name} (${metric === "mean" ? "ort" : "p" + metric})`, [
+      showTooltip(ev, `${p.name} (${metric === "mean" ? "mean" : "p" + metric})`, [
         [baseDs.label, fmtNs(p.bv)],
         [candDs.label, fmtNs(p.cv)],
-        ["Hızlanma", `${p.speedup.toFixed(2)}x (${p.pct >= 0 ? "+" : ""}${p.pct.toFixed(1)}%)`],
+        ["Speedup", formatChange(p.speedup, p.pct)],
       ]);
     });
     bar.addEventListener("mouseleave", hideTooltip);
     svg.appendChild(bar);
-    const txt = `${p.speedup.toFixed(2)}x (${p.pct >= 0 ? "+" : ""}${p.pct.toFixed(1)}%)`;
+    const txt = formatChange(p.speedup, p.pct);
     svg.appendChild(el("text", { x: pad.l + pw + 10, y: cy + 4, fill: col, "font-size": 12, "font-weight": 600 }, txt));
   });
 
@@ -993,7 +1096,7 @@ function renderDiff() {
   const tbl = document.getElementById("diffTable");
   tbl.innerHTML = "";
   const thead = document.createElement("thead");
-  thead.innerHTML = `<tr><th>İsim</th><th>p50 (baz → yeni)</th><th>p50 fark</th><th>p99 (baz → yeni)</th><th>p99 fark</th><th>p99.9 (baz → yeni)</th><th>p99.9 fark</th></tr>`;
+  thead.innerHTML = `<tr><th>Name</th><th>p50 (baseline → candidate)</th><th>p50 change</th><th>p99 (baseline → candidate)</th><th>p99 change</th><th>p99.9 (baseline → candidate)</th><th>p99.9 change</th></tr>`;
   tbl.appendChild(thead);
   const tbody = document.createElement("tbody");
   pairs.forEach((p) => {
@@ -1009,7 +1112,7 @@ function renderDiff() {
       tdV.textContent = `${fmtNs(bv)} → ${fmtNs(cv)}`;
       const tdD = document.createElement("td");
       const cls = sp >= 1.03 ? "good" : sp <= 0.97 ? "bad" : "neutral";
-      tdD.innerHTML = `<span class="badge ${cls}">${sp.toFixed(2)}x (${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)</span>`;
+      tdD.innerHTML = `<span class="badge ${cls}">${formatChange(sp, pct)}</span>`;
       tr.appendChild(tdV);
       tr.appendChild(tdD);
     });
@@ -1018,14 +1121,13 @@ function renderDiff() {
   tbl.appendChild(tbody);
 }
 
-// --- Sıralanabilir Metrik Tablosu ---
 let sortKey = "total_ns", sortAsc = false;
 function renderTable() {
   const tbl = document.getElementById("metricsTable");
   tbl.innerHTML = "";
   const cols = [
-    ["label", "İsim"], ["calls", "Çağrı"], ["total_ns", "Toplam"], ["min_ns", "min"],
-    ["mean_ns", "ort"], ["p50", "p50"], ["p90", "p90"], ["p99", "p99"], ["p999", "p99.9"], ["p9999", "p99.99"], ["max_ns", "max"]
+    ["label", "Name"], ["calls", "Calls"], ["total_ns", "Total"], ["min_ns", "min"],
+    ["mean_ns", "mean"], ["p50", "p50"], ["p90", "p90"], ["p99", "p99"], ["p999", "p99.9"], ["p9999", "p99.99"], ["max_ns", "max"]
   ];
   const valOf = (s, k) => {
     const e = s.entry;
@@ -1090,7 +1192,6 @@ function renderAllCharts() {
   renderDiff();
 }
 
-// --- Başlatma ---
 renderHeader();
 renderLegend();
 
@@ -1119,6 +1220,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
+    document.getElementById("seriesTools").hidden = ["hist", "diff"].includes(btn.dataset.tab);
     document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
   };
 });
@@ -1134,22 +1236,26 @@ renderTable();
 """
 
 _TS_HTML_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
-:root { --bg:#0f1117; --surface:#171a23; --surface-2:#1f2430; --border:#2a3040; --text:#e6ebf5; --muted:#8b95ab; --accent:#5b9bff; }
+:root { color-scheme:dark; --bg:#090e17; --surface:#101824; --surface-2:#1c283b; --border:#344359; --text:#e8eef8; --muted:#a6b5cc; --accent:#488aff; }
 * { box-sizing:border-box; }
 body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
 .wrap { max-width:1320px; margin:0 auto; padding:24px 20px 56px; }
 header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:12px; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:18px; }
-header h1 { margin:0; font-size:22px; font-weight:650; }
-.pill { background:var(--surface); border:1px solid var(--border); color:var(--muted); font-size:12px; padding:4px 10px; border-radius:999px; }
+header h1::before {
+  content:""; display:inline-block; width:.22em; height:.75em; transform:skewX(-17deg);
+  background:#fa3348; box-shadow:.31em 0 #3078ff, .62em 0 #b5c3d9; margin-right:1em;
+}
+header h1 { margin:0; font: italic 850 clamp(22px, 3vw, 32px) system-ui, sans-serif; text-transform:uppercase; letter-spacing:-.04em; }
+.pill { background:var(--surface); border:1px solid var(--border); color:var(--muted); font-size:12px; padding:4px 10px; border-radius:4px; }
 .pill strong { color:var(--text); }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:18px; }
-.card { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:13px 15px; }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:5px; padding:13px 15px; }
 .card .label { font-size:12px; color:var(--muted); }
 .card .value { font-size:20px; font-weight:650; font-variant-numeric:tabular-nums; margin-top:2px; }
 .card .sub { font-size:11px; color:var(--muted); }
@@ -1159,9 +1265,9 @@ header h1 { margin:0; font-size:22px; font-weight:650; }
 .panel-desc { margin:2px 0 0; font-size:12.5px; color:var(--muted); }
 .controls { display:flex; flex-wrap:wrap; gap:10px; font-size:12.5px; color:var(--muted); align-items:center; }
 label.toggle { display:inline-flex; align-items:center; gap:5px; cursor:pointer; user-select:none; }
-svg.chart { display:block; width:100%; height:auto; background:#13161f; border-radius:8px; border:1px solid var(--border); }
-.tt { position:fixed; pointer-events:none; display:none; z-index:999; background:rgba(15,17,23,0.96); border:1px solid #3f4a63; border-radius:8px; padding:8px 11px; font-size:12px; box-shadow:0 8px 24px rgba(0,0,0,0.45); font-variant-numeric:tabular-nums; }
-.tt .t { font-weight:650; color:#fff; margin-bottom:4px; }
+svg.chart { display:block; width:100%; height:auto; background:#101824; border-radius:8px; border:1px solid var(--border); }
+.tt { position:fixed; pointer-events:none; display:none; z-index:999; background:#101824; border:1px solid #344359; border-radius:8px; padding:8px 11px; font-size:12px; box-shadow:0 8px 24px rgba(0,0,0,.42); font-variant-numeric:tabular-nums; }
+.tt .t { font-weight:650; color:#76baff; margin-bottom:4px; }
 .tt .r { display:flex; justify-content:space-between; gap:14px; color:var(--muted); }
 .tt .r span:last-child { color:var(--text); }
 table { width:100%; border-collapse:collapse; font-size:12.5px; font-variant-numeric:tabular-nums; }
@@ -1169,7 +1275,7 @@ th, td { text-align:right; padding:7px 10px; border-bottom:1px solid var(--borde
 th:first-child, td:first-child { text-align:left; }
 th { color:var(--muted); font-weight:600; }
 tr:hover td { background:rgba(91,155,255,0.06); }
-</style>
+""" + _REPORT_STYLE + r"""</style>
 </head>
 <body>
 <div class="wrap">
@@ -1182,12 +1288,12 @@ tr:hover td { background:rgba(91,155,255,0.06); }
   <section class="panel">
     <div class="panel-head">
       <div>
-        <h2>Zaman İçinde Gecikme (Latency over Time)</h2>
-        <p class="panel-desc">Isınma fazını, periyodik sıçramaları (GC/flush) ve yük değişimlerini zaman ekseninde izleyin.</p>
+        <h2>Latency over time</h2>
+        <p class="panel-desc">Look for warm-up periods, recurring spikes and changes in load.</p>
       </div>
       <div class="controls">
         <label class="toggle"><input type="checkbox" id="tsLogY" checked> Log Y</label>
-        <label class="toggle"><input type="checkbox" id="tsShowMax" checked> max göster</label>
+        <label class="toggle"><input type="checkbox" id="tsShowMax" checked> Show maximum</label>
       </div>
     </div>
     <svg class="chart" id="svgLine" viewBox="0 0 1100 360"></svg>
@@ -1196,15 +1302,15 @@ tr:hover td { background:rgba(91,155,255,0.06); }
   <section class="panel">
     <div class="panel-head">
       <div>
-        <h2>2D Gecikme Isı Haritası (Latency Heatmap)</h2>
-        <p class="panel-desc">X = zaman, Y = gecikme (log), renk = örnek yoğunluğu (log ölçek — nadir kuyruk sıçramaları da görünür).</p>
+        <h2>Latency heatmap</h2>
+        <p class="panel-desc">Brighter cells contain more samples. Both latency and sample count use logarithmic scales.</p>
       </div>
     </div>
     <svg class="chart" id="svgHeat" viewBox="0 0 1100 390"></svg>
   </section>
 
   <section class="panel" style="overflow-x:auto">
-    <div class="panel-head"><h2>Zaman Dilimleri</h2></div>
+    <div class="panel-head"><h2>Time slices</h2></div>
     <table id="sliceTable"></table>
   </section>
 </div>
@@ -1215,13 +1321,7 @@ const DATA = __PAYLOAD__;
 const TS = DATA.ts;
 const SLICES = TS.slices || [];
 
-function fmtNs(ns) {
-  if (!isFinite(ns)) return "-";
-  if (ns >= 1e6) return (ns / 1e6).toFixed(2) + " ms";
-  if (ns >= 1e3) return (ns / 1e3).toFixed(2) + " µs";
-  return ns.toFixed(1) + " ns";
-}
-function fmtInt(n) { return Math.round(n).toLocaleString("tr-TR"); }
+""" + _AXIS_JS + r"""function fmtInt(n) { return Math.round(n).toLocaleString("en-US"); }
 function el(tag, attrs = {}, text = null) {
   const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
@@ -1248,9 +1348,8 @@ function showTT(ev, title, rows) {
 }
 function hideTT() { tt.style.display = "none"; }
 
-// Inferno benzeri renk skalası (0..1 -> rgb)
 const RAMP = [
-  [21, 24, 36], [59, 15, 112], [140, 41, 129], [222, 73, 104], [254, 159, 109], [252, 253, 191]
+  [35,60,107], [40,95,206], [105,183,255], [240,246,255]
 ];
 function heatColor(t) {
   const clamped = Math.max(0, Math.min(1, t));
@@ -1265,19 +1364,19 @@ function heatColor(t) {
 }
 
 function renderMeta() {
-  document.getElementById("metaPill").innerHTML =
-    `<strong>${TS.name || "timeseries"}</strong> · ${TS.clock || "?"} (${(TS.ghz || 0).toFixed(3)} GHz) · dilim ${TS.slice_ms} ms · vergi ${(TS.overhead_ns || 0).toFixed(1)} ns`;
+  document.getElementById("metaPill").textContent =
+    `${TS.name || "timeseries"} · ${TS.clock || "?"} (${(TS.ghz || 0).toFixed(3)} GHz) · slice ${TS.slice_ms} ms · overhead ${(TS.overhead_ns || 0).toFixed(1)} ns`;
   const totalCalls = SLICES.reduce((a, s) => a + (s.calls || 0), 0);
   const nonEmpty = SLICES.filter((s) => s.calls > 0);
-  const maxP99 = nonEmpty.length ? Math.max(...nonEmpty.map((s) => s.p99_ns)) : 0;
-  const maxSpike = nonEmpty.length ? Math.max(...nonEmpty.map((s) => s.max_ns)) : 0;
+  const maxP99 = nonEmpty.reduce((n, s) => Math.max(n, s.p99_ns), 0);
+  const maxSpike = nonEmpty.reduce((n, s) => Math.max(n, s.max_ns), 0);
   const durMs = SLICES.length * (TS.slice_ms || 0);
   const cards = document.getElementById("cards");
   [
-    ["Toplam Ölçüm", fmtInt(totalCalls), `${SLICES.length} dilim (${durMs.toFixed(0)} ms)`],
-    ["Dilim Genişliği", `${TS.slice_ms} ms`, TS.dropped ? `atlanan: ${fmtInt(TS.dropped)}` : "taşma yok"],
-    ["Tepe p99", fmtNs(maxP99), "dilimler arası max"],
-    ["En Büyük Sıçrama", fmtNs(maxSpike), "tekil max"],
+    ["Samples", fmtInt(totalCalls), `${SLICES.length} slices (${durMs.toFixed(0)} ms)`],
+    ["Slice duration", `${TS.slice_ms} ms`, TS.dropped ? `Dropped ${fmtInt(TS.dropped)}` : "No dropped samples"],
+    ["Peak p99", fmtNs(maxP99), "across time slices"],
+    ["Maximum latency", fmtNs(maxSpike), "single sample"],
   ].forEach(([l, v, sub]) => {
     const d = document.createElement("div");
     d.className = "card";
@@ -1293,7 +1392,7 @@ function renderLine() {
   const svg = document.getElementById("svgLine");
   svg.innerHTML = "";
   const W = 1100, H = 360;
-  const pad = { l: 82, r: 26, t: 28, b: 44 };
+  const pad = { l: 100, r: 48, t: 28, b: 44 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
   const nonEmpty = SLICES.filter((s) => s.calls > 0);
   if (!nonEmpty.length) return;
@@ -1301,67 +1400,60 @@ function renderLine() {
   const logY = document.getElementById("tsLogY").checked;
   const showMax = document.getElementById("tsShowMax").checked;
   const lines = [
-    ["p50", "p50_ns", "#34d399"],
-    ["p90", "p90_ns", "#5b9bff"],
-    ["p99", "p99_ns", "#fbbf24"],
-    ["p99.9", "p999_ns", "#f87171"],
+    ["p50", "p50_ns", "#60bcff"],
+    ["p90", "p90_ns", "#488aff"],
+    ["p99", "p99_ns", "#d2dceb"],
+    ["p99.9", "p999_ns", "#ff5362"],
   ];
-  if (showMax) lines.push(["max", "max_ns", "#c084fc"]);
+  if (showMax) lines.push(["max", "max_ns", "#ffa3a8"]);
 
   let minY = Infinity, maxY = 0;
   nonEmpty.forEach((s) => {
     lines.forEach(([, k]) => {
-      if (s[k] > 0) minY = Math.min(minY, s[k]);
+      minY = Math.min(minY, s[k]);
       maxY = Math.max(maxY, s[k]);
     });
   });
   if (!isFinite(minY)) minY = 1;
-  const yLo = logY ? Math.pow(10, Math.floor(Math.log10(Math.max(1, minY)))) : 0;
-  const yHi = logY ? Math.pow(10, Math.ceil(Math.log10(Math.max(10, maxY)))) : maxY * 1.08;
-
   const tMax = Math.max(TS.slice_ms, (SLICES.length - 1) * TS.slice_ms);
   const xScale = (t) => pad.l + (t / tMax) * pw;
-  const yScale = (y) => {
-    if (logY) {
-      const f = (Math.log10(Math.max(yLo, y)) - Math.log10(yLo)) / Math.max(1e-6, Math.log10(yHi) - Math.log10(yLo));
-      return pad.t + ph * (1 - f);
-    }
-    return pad.t + ph * (1 - (y - yLo) / Math.max(1e-6, yHi - yLo));
-  };
+  const yAxis = axis(minY, maxY, logY);
+  const yScale = y => pad.t + ph * (1 - yAxis.scale(y));
 
   // Grid X & Y
   for (let i = 0; i <= 6; ++i) {
     const tv = tMax * (i / 6);
     const x = xScale(tv);
-    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#252b3a" }));
-    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, `${tv.toFixed(0)} ms`));
+    svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, `${tv.toFixed(0)} ms`));
   }
-  const yTicks = [];
-  if (logY) { for (let p = Math.floor(Math.log10(yLo)); p <= Math.ceil(Math.log10(yHi)); ++p) yTicks.push(Math.pow(10, p)); }
-  else { for (let i = 0; i <= 5; ++i) yTicks.push(yLo + (yHi - yLo) * (i / 5)); }
+  const yTicks = yAxis.ticks;
   yTicks.forEach((yv) => {
     const y = yScale(yv);
-    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "#252b3a" }));
-    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#8b95ab", "font-size": 11, "text-anchor": "end" }, fmtNs(yv)));
+    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "#263447" }));
+    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#a6b5cc", "font-size": 11, "text-anchor": "end" }, fmtNs(yv)));
   });
 
   // Legend
   lines.forEach(([lbl, , col], i) => {
     const lx = pad.l + i * 78;
     svg.appendChild(el("line", { x1: lx, y1: 12, x2: lx + 16, y2: 12, stroke: col, "stroke-width": 2.4 }));
-    svg.appendChild(el("text", { x: lx + 21, y: 16, fill: "#c5cde0", "font-size": 11.5 }, lbl));
+    svg.appendChild(el("text", { x: lx + 21, y: 16, fill: "#e8eef8", "font-size": 11.5 }, lbl));
   });
 
   lines.forEach(([, key, col]) => {
     let d = "";
     SLICES.forEach((s) => {
       if (!s.calls) return;
-      d += `${d ? "L" : "M"}${xScale(s.t_ms).toFixed(1)},${yScale(Math.max(yLo, s[key])).toFixed(1)} `;
+      d += `${d ? "L" : "M"}${xScale(s.t_ms).toFixed(1)},${yScale(s[key]).toFixed(1)} `;
     });
-    svg.appendChild(el("path", { d, fill: "none", stroke: col, "stroke-width": key === "max_ns" ? 1.4 : 2.0, opacity: key === "max_ns" ? 0.75 : 0.95 }));
+    if (nonEmpty.length === 1) {
+      svg.appendChild(el("circle", {cx:xScale(nonEmpty[0].t_ms), cy:yScale(nonEmpty[0][key]), r:3, fill:col}));
+    }
+    svg.appendChild(el("path", { d, fill: "none", stroke: col, "stroke-dasharray": key === "max_ns" ? "6 4" : key === "p999_ns" ? "2 3" : "none", "stroke-width": key === "max_ns" ? 1.4 : 2.0, opacity: key === "max_ns" ? 0.75 : 0.95 }));
   });
 
-  const vline = el("line", { x1: 0, y1: pad.t, x2: 0, y2: pad.t + ph, stroke: "#5b9bff", "stroke-dasharray": "4,3", opacity: 0 });
+  const vline = el("line", { x1: 0, y1: pad.t, x2: 0, y2: pad.t + ph, stroke: "#488aff", "stroke-dasharray": "4,3", opacity: 0 });
   svg.appendChild(vline);
   const ov = el("rect", { x: pad.l, y: pad.t, width: pw, height: ph, fill: "transparent" });
   ov.addEventListener("mousemove", (ev) => {
@@ -1384,7 +1476,7 @@ function renderHeatmap() {
   const svg = document.getElementById("svgHeat");
   svg.innerHTML = "";
   const W = 1100, H = 390;
-  const pad = { l: 82, r: 70, t: 22, b: 44 };
+  const pad = { l: 100, r: 98, t: 22, b: 44 };
   const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
   if (!SLICES.length) return;
 
@@ -1396,7 +1488,7 @@ function renderHeatmap() {
   }));
   if (!isFinite(yMin) || yMax <= 0) return;
   const logLo = Math.floor(Math.log10(Math.max(1, yMin)) * 2) / 2;
-  const logHi = Math.ceil(Math.log10(Math.max(10, yMax)) * 2) / 2;
+  const logHi = Math.max(logLo + .5, Math.ceil(Math.log10(Math.max(1, yMax)) * 2) / 2);
   const nY = 44;
   const nX = SLICES.length;
 
@@ -1430,8 +1522,8 @@ function renderHeatmap() {
       const s = SLICES[xi];
       rect.addEventListener("mousemove", (ev) => {
         showTT(ev, `t = ${s.t_ms.toFixed(1)} ms`, [
-          ["Gecikme bandı", `${fmtNs(yLo)} – ${fmtNs(yHi)}`],
-          ["Örnek", `${fmtInt(c)} (%${s.calls ? ((c / s.calls) * 100).toFixed(2) : "0"})`],
+          ["Latency range", `${fmtNs(yLo)} – ${fmtNs(yHi)}`],
+          ["Samples", `${fmtInt(c)} (${s.calls ? ((c / s.calls) * 100).toFixed(2) : "0"}%)`],
         ]);
       });
       rect.addEventListener("mouseleave", hideTT);
@@ -1439,32 +1531,32 @@ function renderHeatmap() {
     }
   }
 
-  // Eksenler
-  for (let i = 0; i <= 6; ++i) {
-    const idx = Math.round((nX - 1) * (i / 6));
+  // Axes
+  const steps = Math.min(6, nX - 1);
+  for (let i = 0; i <= steps; ++i) {
+    const idx = Math.round((nX - 1) * i / (steps || 1));
     const x = pad.l + (idx + 0.5) * cw;
-    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#8b95ab", "font-size": 11, "text-anchor": "middle" }, `${SLICES[idx].t_ms.toFixed(0)} ms`));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, `${SLICES[idx].t_ms.toFixed(0)} ms`));
   }
-  for (let p = Math.ceil(logLo); p <= Math.floor(logHi); ++p) {
+  for (let p = logLo; p <= logHi; p += Math.max(.5, Math.ceil((logHi-logLo)/4)/2)) {
     const f = (p - logLo) / Math.max(1e-6, logHi - logLo);
     const y = pad.t + ph * (1 - f);
     svg.appendChild(el("line", { x1: pad.l, y1: y, x2: pad.l + pw, y2: y, stroke: "rgba(255,255,255,0.12)", "stroke-dasharray": "3,3" }));
-    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#8b95ab", "font-size": 11, "text-anchor": "end" }, fmtNs(Math.pow(10, p))));
+    svg.appendChild(el("text", { x: pad.l - 10, y: y + 4, fill: "#a6b5cc", "font-size": 11, "text-anchor": "end" }, fmtNs(Math.pow(10, p))));
   }
 
-  // Sağda mini colorbar
   const cbX = pad.l + pw + 16, cbW = 14;
   for (let k = 0; k < 32; ++k) {
     const t = k / 31;
     svg.appendChild(el("rect", { x: cbX, y: pad.t + ph * (1 - (k + 1) / 32), width: cbW, height: ph / 32 + 0.5, fill: heatColor(t) }));
   }
-  svg.appendChild(el("text", { x: cbX + cbW + 6, y: pad.t + 10, fill: "#8b95ab", "font-size": 10.5 }, fmtInt(maxCell)));
-  svg.appendChild(el("text", { x: cbX + cbW + 6, y: pad.t + ph, fill: "#8b95ab", "font-size": 10.5 }, "1"));
+  svg.appendChild(el("text", { x: cbX + cbW + 6, y: pad.t + 10, fill: "#a6b5cc", "font-size": 10.5 }, fmtInt(maxCell)));
+  svg.appendChild(el("text", { x: cbX + cbW + 6, y: pad.t + ph, fill: "#a6b5cc", "font-size": 10.5 }, "1"));
 }
 
 function renderTable() {
   const tbl = document.getElementById("sliceTable");
-  tbl.innerHTML = "<thead><tr><th>t (ms)</th><th>Çağrı</th><th>min</th><th>p50</th><th>p90</th><th>p99</th><th>p99.9</th><th>max</th></tr></thead>";
+  tbl.innerHTML = "<thead><tr><th>t (ms)</th><th>Calls</th><th>min</th><th>p50</th><th>p90</th><th>p99</th><th>p99.9</th><th>max</th></tr></thead>";
   const tb = document.createElement("tbody");
   SLICES.forEach((s) => {
     const tr = document.createElement("tr");

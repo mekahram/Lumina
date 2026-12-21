@@ -22,7 +22,11 @@
 
 ### A) Çok-Panelli Performans Panosu (`--kind all`)
 
-![lat Performans Panosu](dashboard_overview.png)
+![lat Performance Overview](dashboard_overview.png)
+
+HTML raporu sekizden fazla seri olduğunda toplam süresi en yüksek altı seriyle açılır. **Find a function** ile adları filtreleyebilir, **Show all** ile tüm serileri açabilirsin. **All measurements** tablosu tüm ölçümleri içerir.
+
+Statik panoda yüzdelik eğrisi ilk 6, aralık ve süre payı grafikleri ilk 12 fonksiyonu gösterir. Sıralama toplam süreye göredir. Karşılaştırmada en büyük 12 mutlak yüzde değişimi gösterilir. Tam liste için `--kind summary`, `--kind diff` veya eğrileri altışarlı gruplara ayıran `--kind percentile` kullan.
 
 1. **Yüzdelik Eğrisi ("Kaç Dokuz" — sol üst):**
    - X ekseni logaritmik kuyruk ölçeğindedir: `0 → 90` örneklerin %90'ını, `99.9` sonrası ise en şanssız binde 1'i büyüteç altına alır.
@@ -71,11 +75,12 @@ LAT_OUTPUT=v0.json ./my_bench
 # ... optimizasyon ...
 LAT_OUTPUT=v1.json ./my_bench
 
-# Etkileşimli HTML (otomatik Speedup sekmesi açılır):
+# Etkileşimli HTML (Compare runs sekmesi eklenir):
 python3 tools/plot_profile.py v0.json v1.json -o kiyas.html
 
 # PNG hızlanma grafiği (p50, p90, p99, p99.9 veya mean seçilebilir):
 uv run --with matplotlib python3 tools/plot_profile.py v0.json v1.json --kind diff --diff-metric 99 -o speedup.png
 ```
-- **Yeşil / `> 1.0x`:** Hızlanma (ör. `3.80x`, `-73.7%`).
-- **Kırmızı / `< 1.0x`:** Regresyon (yavaşlama).
+- **Mavi / `≥ 1.03x`:** Hızlanma (ör. `3.80x`, `-73.7%`).
+- **Kırmızı / `≤ 0.97x`:** Regresyon (yavaşlama).
+- **Gri** iki eşik arasındaki küçük değişimleri gösterir.
