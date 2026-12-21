@@ -51,7 +51,22 @@ int main() {
     b.options().iterations = 8000;
     long c2 = 0;
     const auto& r8 = b.run("batch8", [&] { ++c2; });
+    CHECK(c2 == b.options().warmup_iterations + 8000);
     CHECK(r8.batch == 8 && r8.hist->count() + static_cast<std::uint64_t>(r8.migrated) == 1000);
+
+    b.options().batch = 0;
+    b.options().max_batch = 0;
+    b.options().iterations = 1000;
+    long fallback_calls = 0;
+    const auto& fallback = b.run("fallback", [&] { ++fallback_calls; });
+    CHECK(fallback.batch == 1);
+    CHECK(fallback_calls == b.options().warmup_iterations + 1000);
+    auto noop = [] {};
+    b.options().max_batch = -1;
+    CHECK(b.choose_batch(noop) == 1);
+    b.options().max_batch = 8;
+    b.options().batch_target_ticks = -1;
+    CHECK(b.choose_batch(noop) == 1);
 
 #if defined(__linux__)
     CHECK(lat::pin_to_cpu(0));

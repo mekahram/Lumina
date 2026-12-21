@@ -50,7 +50,7 @@ struct BenchOptions {
     bool discard_migrated = true;     // çekirdek değiştiren örnekleri at
     long batch = 1;                   // örnek başına çağrı; 1 = tek tek (latency), 0 = otomatik
     long batch_target_ticks = 100;    // otomatik batch: örnek >= 100 tick (~%1 saat hatası)
-    long max_batch = 1 << 16;
+    long max_batch = 1 << 16;        // otomatik modda en az 1
 };
 
 // Histogramlar tam sayı tutuyor; batch'e bölünce kesir kaybolmasın diye
@@ -87,6 +87,7 @@ public:
     template <class F>
     long choose_batch(F& fn) const {
         if (opt_.batch > 0) return opt_.batch;
+        if (opt_.max_batch <= 1 || opt_.batch_target_ticks <= 0) return 1;
         for (long b = 1; b < opt_.max_batch; b *= 2) {
             ticks_t best = ~ticks_t{0};
             for (int trial = 0; trial < 5; ++trial) {
@@ -97,6 +98,7 @@ public:
                 if (d < best) best = d;
             }
             if (best >= static_cast<ticks_t>(opt_.batch_target_ticks)) return b;
+            if (b > opt_.max_batch / 2) break;  // doubling must fit in long
         }
         return opt_.max_batch;
     }
