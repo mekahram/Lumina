@@ -40,11 +40,6 @@ inline double fixed_ns(std::uint64_t v, const TickConverter& conv, ticks_t ov) {
     return conv.to_ns(v > ov ? v - ov : ticks_t{0});
 }
 
-inline double fixed_total_ns(const Histogram<>& h, const TickConverter& conv, ticks_t ov) {
-    double t = static_cast<double>(h.total()) - static_cast<double>(h.count()) * static_cast<double>(ov);
-    return conv.to_ns(t > 0 ? t : 0.0);
-}
-
 inline std::string json_escape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 2);

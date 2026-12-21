@@ -12,7 +12,7 @@
 3. **Kilit ve false-sharing yok:** Çok thread'li profillemede (`LAT_SCOPE` ve Mod B) her thread yalnızca kendi `thread_local` histogramlarına yazar; birleştirme (`merge`) rapor anında yapılır.
 4. **Karamsar (conservative) raporlama:**
    - Yüzdelikler kovanın **üst sınırını** (`highest_of`) döner; gecikme asla olduğundan iyi gösterilmez.
-   - Saat vergisi düzeltmesinde `p50` değil **`min`** çıkarılır; hiçbir örnek fazladan küçültülmez.
+   - Saat vergisi düzeltmesinde `p50` değil **`min`** çıkarılır; vergi altında kalan örnekler sıfıra kırpılır. Profil toplamında bu örnekler diğer çağrıların süresinden düşülmez. Vergi 256 tick veya üzerindeyse ve minimum ölçümü aşıyorsa, ham örnekler tek tek saklanmadığından toplam ve ortalama için kova üst sınırları kullanılır. Bu sınırlar gözlenen maksimumu aşmaz.
 
 ---
 

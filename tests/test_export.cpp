@@ -50,6 +50,18 @@ int main() {
     std::string j2 = slurp(json2);
     CHECK(j2.find("\"buckets\": [[0.00, 3], [10.00, 1]]") != std::string::npos);
 
+    CHECK(j2.find("\"total_ns\": 10.0,") != std::string::npos);
+    CHECK(j2.find("\"mean_ns\": 2.50,") != std::string::npos);
+    CHECK(lat::write_profile_csv(entries, lat::TickConverter(1.0), 10,
+                                 lat::ProfileMeta{"test", "mock", 1.0, 10.0}, csv.c_str()));
+    CHECK(slurp(csv).find("clamped,4,10.0,2.50,0.00,") != std::string::npos);
+
+    lat::Histogram<> wide;
+    wide.record(1);
+    wide.record(1001);
+    CHECK(lat::detail::fixed_total_ns(wide, lat::TickConverter(1.0), 1000) == 1.0);
+    CHECK(lat::detail::fixed_total_ns(wide, lat::TickConverter(1.0), 1001) == 0.0);
+
     // A comma decimal separator must not change machine-readable files.
     const std::string previous = std::setlocale(LC_NUMERIC, nullptr);
     for (const char* locale : {"tr_TR.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"}) {
