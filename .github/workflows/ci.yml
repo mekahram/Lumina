@@ -48,7 +48,8 @@ jobs:
             cmake --build "$dir" -j
             "./$dir/app_scope"
             LAT_OUTPUT="$dir/profile.json" "./$dir/app_instr"
-            python3 tests/consumer/check.py "$dir/profile.json"
+            LAT_OUTPUT="$dir/filtered.json" LAT_FLAMEGRAPH="$dir/filtered.folded" "./$dir/app_filtered"
+            python3 tests/consumer/check.py "$dir/profile.json" "$dir/filtered.json" "$CXX"
           done
       - name: Test header-only package
         env:

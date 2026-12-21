@@ -48,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -104,6 +105,7 @@ LAT_NO_INSTR Global& global() {
 
 std::atomic<bool> g_disabled{false};
 std::atomic<bool> g_reported{false};
+bool g_exclude_stdlib = false;
 
 thread_local ThreadState* t_state = nullptr;
 // Yeniden giriş koruması: kanca içindeyken (ör. ilk kayıtta new çağırırken)
@@ -181,7 +183,23 @@ LAT_NO_INSTR std::string sanitize_frame(std::string s) {
     return s;
 }
 
+// Match the enclosing namespace in the Itanium ABI name so an application
+// function taking std::string remains visible. St encodes std:: and the
+// other substitutions below cover allocator, strings and stream classes.
+LAT_NO_INSTR bool stdlib_symbol(std::string_view name) {
+    if (name.substr(0, 2) != "_Z") return false;
+    name.remove_prefix(2);
+    if (!name.empty() && name.front() == 'N') {
+        name.remove_prefix(1);
+        while (!name.empty() && std::string_view("rVKRO").find(name.front()) != std::string_view::npos)
+            name.remove_prefix(1);
+    }
+    return name.size() >= 2 && name[0] == 'S' &&
+           std::string_view("tabsiod").find(name[1]) != std::string_view::npos;
+}
+
 LAT_NO_INSTR std::string demangle_name(const char* raw) {
+    if (g_exclude_stdlib && stdlib_symbol(raw)) return {};
 #if defined(LAT_HAS_CXXABI)
     int status = 0;
     char* dem = abi::__cxa_demangle(raw, nullptr, nullptr, &status);
@@ -277,6 +295,12 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
 
 namespace lat {
 
+namespace detail {
+LAT_NO_INSTR void exclude_stdlib_from_report() noexcept {
+    g_exclude_stdlib = true;
+}
+}  // namespace detail
+
 LAT_NO_INSTR void instrument_report(std::FILE* out) {
     if (g_reported.exchange(true, std::memory_order_acq_rel)) return;
     Global& g = global();
@@ -336,7 +360,10 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     };
 
     std::vector<ProfileEntry> entries;
-    for (auto& [fn, h] : merged) entries.push_back({resolve(fn), std::move(h)});
+    for (auto& [fn, h] : merged) {
+        const auto& name = resolve(fn);
+        if (!name.empty()) entries.push_back({name, std::move(h)});
+    }
 
     std::fprintf(out, "\n== lat profil (-finstrument-functions) | saat: %s, %.3f GHz ==\n",
                  Clock::name, conv.ghz());
@@ -359,10 +386,13 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
                 if (has_dummy) continue;
                 std::string path;
                 for (int k = 0; k < slot.depth; ++k) {
-                    if (k > 0) path += ';';
-                    path += resolve(slot.frames[k]);
+                    const auto& name = resolve(slot.frames[k]);
+                    if (name.empty()) continue;
+                    if (!path.empty()) path += ';';
+                    path += name;
                 }
-                folded[path] += slot.self_ticks;
+                // Attribute hidden work to the nearest visible caller.
+                if (!path.empty()) folded[path] += slot.self_ticks;
             }
         }
         std::FILE* fg = std::fopen(fg_path, "w");
