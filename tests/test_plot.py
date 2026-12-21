@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """tools/plot_profile.py ve tools/html_report.py için bağımlılıksız doğrulama testleri."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,7 +61,42 @@ def sample_json(scale: float = 1.0, name_suffix: str = "") -> dict:
     }
 
 
+def test_flame_filters():
+    """Exercise the embedded JS when Node is available, without browser packages."""
+    node = shutil.which("node")
+    if not node:
+        return
+    tree = flamegraph.build_tree([
+        (["main", "std::wrapper", "parse", "parse"], 4000),
+        (["main", "std::wrapper", "parse"], 1000),
+        (["main", "std::wrapper"], 500),
+        (["main", "render"], 3000),
+        (["other", "parse"], 1500),
+    ])
+    script = "const ROOT = " + json.dumps(tree) + ";\n" + flamegraph._VIEW_JS + r"""
+const assert = require("assert").strict;
+const match = name => name === "parse";
+const view = buildView(ROOT, match, false, ["std::"]);
+assert.equal(view.root.total, 10000);
+assert.equal(view.matched, 6500);
+const rows = rankFrames(view.root, 0);
+const parse = rows.find(r => r.name === "parse");
+assert.equal(parse.total, 6500);
+assert.equal(parse.self, 6500);
+assert.equal(parse.largest.total, 5000);
+assert.equal(parse.largest.start, 3000);
+assert(!rows.some(r => r.name === "std::wrapper"));
+const filtered = buildView(ROOT, match, true, []);
+assert.equal(filtered.root.total, 6500);
+assert.equal(rankFrames(filtered.root, 2000).find(r => r.name === "parse").total, 5000);
+assert.equal(buildView(ROOT, () => false, true, []).root.total, 0);
+assert.equal(ROOT.total, 10000);
+"""
+    subprocess.run([node, "-"], input=script, text=True, check=True)
+
+
 def main():
+    test_flame_filters()
     # 1) percentile_curve: boş / sıfır koruması ve monoton x
     assert plot_profile.percentile_curve([[100, 1], [110, 0]])[1] == [100]
     assert plot_profile._short("same_prefix_" * 5 + "tail").endswith("tail")
@@ -164,9 +201,20 @@ def main():
             [sys.executable, str(ROOT / "tools" / "plot_profile.py"), str(p_fg), "-o", str(out_fg_svg)],
             capture_output=True, text=True, check=True,
         )
-        assert "on_message" in out_fg_html.read_text(encoding="utf-8")
+        fg_html = out_fg_html.read_text(encoding="utf-8")
+        assert "on_message" in fg_html and "Reset zoom" in fg_html
         svg_txt = out_fg_svg.read_text(encoding="utf-8")
         assert "<svg" in svg_txt and "parse" in svg_txt
+        assert "62.50%" in svg_txt and "total:" in svg_txt
+        assert flamegraph._flame_color("parse") in svg_txt
+
+        # Tiny branches should not reserve blank rows above visible frames.
+        sparse = flamegraph.build_tree([(["work"], 100000), (["a", "b", "c", "d"], 1)])
+        single = flamegraph.build_tree([(["work"], 100000)])
+        sparse_svg = ET.fromstring(flamegraph.build_svg(sparse))
+        assert sparse_svg.get("height") == ET.fromstring(flamegraph.build_svg(single)).get("height")
+        assert sparse_svg.find(".//{*}title") is not None
+        assert sparse["total"] == 100001
 
     print("OK: plot_profile, html_report ve flamegraph testleri gecti")
 

@@ -63,7 +63,18 @@ Sabit hızda gelen yükte bir takılma yaşandığında kuyruğa giren istekler 
 [![Mod B Flame Graph](flamegraph.svg)](flamegraph.svg)
 
 - Her yatay kutunun genişliği o fonksiyonun **kapsayıcı toplam süresine** orantılıdır; kutuların tepesindeki açık yüzeyler ise o fonksiyonun kendi (**self / exclusive**) süresidir.
-- HTML sürümünde (`-o flame.html`) herhangi bir kareye tıklayarak **zoom** yapabilir, arama kutusuna fonksiyon adı yazarak (ör. `parse`) tüm eşleşen yolların toplam yüzdesini anlık görebilirsin.
+
+HTML sürümünde (`-o flame.html`) tüm inceleme tarayıcıda, çevrimdışı çalışır.
+
+| Kontrol | İşlev |
+|---|---|
+| **Find a function** (`/`) | İsimleri vurgular. **Regex** ile örneğin `parse\|render` arayabilirsin. **Match case** büyük ve küçük harfleri ayırır. |
+| **Matching stacks only** | Eşleşen çağrı yollarını, üst çağrıları ve alt çağrılarıyla birlikte tutar. Genişlikleri kalan süreye göre yeniden hesaplar. |
+| **Hide frames** | Virgülle ayrılmış metinleri içeren çerçeveleri gizler. Örneğin `std::` girildiğinde alt çağrılar görünür kalır. Gizlenen fonksiyonun kendi süresi başka fonksiyonlara eklenmez. |
+| **Min time**, **Min share** | Belirlenen sürenin veya filtrelenmiş odak süresinin belirtilen yüzdesinin altında kalan çerçeveleri gizler. Boşluklar korunur. |
+| **Hot functions** | Aynı isimli görünür fonksiyonları birleştirir. **Self time** doğrudan harcanan süreyi, **Total time** alt çağrılar dahil süreyi sıralar. Özyinelemede kapsayıcı süre bir kez sayılır. Satıra tıklamak en uzun örneğe odaklanır. |
+| **Reset zoom** (`0`) | Filtreleri koruyarak köke döner. Çerçeveye tıklayarak odaklanabilir, tekerlek veya `+` ve `-` ile ölçeği değiştirip sürükleyerek gezinebilirsin. |
+| **Export SVG**, **Export PNG** | Grafiğin o anki yatay görünümünü tüm satırlarıyla kaydeder. Kontroller ve yan tablo dahil edilmez. |
 
 ---
 
