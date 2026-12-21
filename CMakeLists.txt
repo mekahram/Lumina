@@ -1,20 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
 project(lat VERSION 0.1.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release)
-endif()
-
 find_package(Threads REQUIRED)
-include(CheckCXXCompilerFlag)
 include(CheckIncludeFileCXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(LAT_IS_TOP_LEVEL ON)
+  if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+  endif()
 else()
   set(LAT_IS_TOP_LEVEL OFF)
 endif()
@@ -47,31 +43,14 @@ target_link_libraries(lat INTERFACE Threads::Threads)
 if(LAT_BUILD_INSTRUMENT)
   add_library(lat_instrument STATIC src/instrument.cpp)
   add_library(lat::instrument ALIAS lat_instrument)
-  set_target_properties(lat_instrument PROPERTIES EXPORT_NAME instrument)
+  set_target_properties(lat_instrument PROPERTIES
+    EXPORT_NAME instrument
+    POSITION_INDEPENDENT_CODE ON
+    LAT_HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/lat"
+  )
   target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
 
-  check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLINING)
-
-  # Kullanım: lat_enable_instrumentation(hedefim)
-  function(lat_enable_instrumentation target)
-    if(LAT_HAS_AFTER_INLINING)
-      # Upstream Clang: kancaları inline'lamadan SONRA ekle -> inline edilen
-      # küçük fonksiyonlar ölçülmez, optimizasyon bozulmaz.
-      target_compile_options(${target} PRIVATE -finstrument-functions-after-inlining)
-    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-      # GCC: standart kütüphaneyi ve lat başlıklarını hariç tut.
-      target_compile_options(${target} PRIVATE -finstrument-functions
-        "-finstrument-functions-exclude-file-list=/usr/include,/usr/lib,${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include/lat")
-    else()
-      # Apple Clang / diğerleri: düz -finstrument-functions.
-      target_compile_options(${target} PRIVATE -finstrument-functions)
-    endif()
-    # POSIX'te dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "VxWorks")
-      set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
-    endif()
-    target_link_libraries(${target} PRIVATE lat::instrument)
-  endfunction()
+  include(cmake/latInstrumentation.cmake)
 endif()
 
 # --- Kurulum ve find_package(lat CONFIG REQUIRED) paketi ---------------------
@@ -118,6 +97,7 @@ if(LAT_INSTALL)
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/latConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/latConfigVersion.cmake
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latInstrumentation.cmake
     DESTINATION ${LAT_INSTALL_CMAKEDIR}
   )
 endif()

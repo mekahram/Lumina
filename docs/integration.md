@@ -24,6 +24,7 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
   lib/cmake/lat/
     latConfig.cmake
     latConfigVersion.cmake
+    latInstrumentation.cmake
     latTargets.cmake
   share/lat/tools/
     plot_profile.py
@@ -56,6 +57,8 @@ Derleme:
 cmake -S . -B build -DCMAKE_PREFIX_PATH=~/.local
 cmake --build build -j
 ```
+
+Mod B zorunluysa `find_package(lat 0.1 CONFIG REQUIRED COMPONENTS instrument)` kullan. İsteğe bağlı kullanımda `OPTIONAL_COMPONENTS instrument` ile `lat_instrument_FOUND` değerini kontrol edebilirsin.
 
 > `find_package(lat)` ayrıca `LAT_INCLUDE_DIR` ve `LAT_TOOLS_DIR` değişkenlerini tanımlar; kurulu görselleştirme betiklerini doğrudan `${LAT_TOOLS_DIR}/plot_profile.py` üzerinden çağırabilirsin.
 
