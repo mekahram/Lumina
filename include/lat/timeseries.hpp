@@ -101,47 +101,34 @@ private:
 
 template <unsigned S>
 inline bool write_timeseries_json(const TimeSeries<S>& ts, const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "w");
+    std::ofstream f(path);
     if (!f) return false;
-
+    f.imbue(std::locale::classic());
     const auto& conv = ts.converter();
-    std::fprintf(f,
-                 "{\n  \"mode\": \"timeseries\",\n  \"name\": \"%s\",\n"
-                 "  \"clock\": \"%s\",\n  \"ghz\": %.4f,\n  \"overhead_ns\": %.2f,\n"
-                 "  \"slice_ms\": %.3f,\n  \"dropped\": %llu,\n  \"slices\": [",
-                 detail::json_escape(ts.name()).c_str(),
-                 detail::json_escape(Clock::name).c_str(), conv.ghz(),
-                 conv.to_ns(ts.overhead().min), ts.slice_ms(),
-                 static_cast<unsigned long long>(ts.dropped()));
-
+    f << "{\n  \"mode\": \"timeseries\",\n  \"name\": \"" << detail::json_escape(ts.name())
+      << "\",\n  \"clock\": \"" << detail::json_escape(Clock::name)
+      << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4) << conv.ghz()
+      << ",\n  \"overhead_ns\": " << std::setprecision(2) << conv.to_ns(ts.overhead().min)
+      << ",\n  \"slice_ms\": " << std::setprecision(3) << ts.slice_ms()
+      << ",\n  \"dropped\": " << ts.dropped() << ",\n  \"slices\": [";
     for (std::size_t i = 0; i < ts.slice_count(); ++i) {
         const auto& h = ts.slice(i);
-        double t_ms = static_cast<double>(i) * ts.slice_ms();
-        std::fprintf(f,
-                     "%s\n    {\n      \"t_ms\": %.3f,\n      \"calls\": %llu,\n"
-                     "      \"min_ns\": %.2f,\n      \"mean_ns\": %.2f,\n"
-                     "      \"p50_ns\": %.2f,\n      \"p90_ns\": %.2f,\n"
-                     "      \"p99_ns\": %.2f,\n      \"p999_ns\": %.2f,\n"
-                     "      \"max_ns\": %.2f,\n      \"buckets\": [",
-                     i == 0 ? "" : ",", t_ms, static_cast<unsigned long long>(h.count()),
-                     conv.to_ns(h.min()), conv.to_ns(h.mean()),
-                     conv.to_ns(h.percentile(50.0)), conv.to_ns(h.percentile(90.0)),
-                     conv.to_ns(h.percentile(99.0)), conv.to_ns(h.percentile(99.9)),
-                     conv.to_ns(h.max()));
-
-        bool bfirst = true;
-        for (std::size_t b = 0; b < TimeSeries<S>::SliceHist::kBucketCount; ++b) {
-            std::uint64_t c = h.count_at_index(b);
-            if (!c) continue;
-            std::fprintf(f, "%s[%.2f, %llu]", bfirst ? "" : ", ",
-                         conv.to_ns(TimeSeries<S>::SliceHist::highest_of(b)),
-                         static_cast<unsigned long long>(c));
-            bfirst = false;
-        }
-        std::fprintf(f, "]\n    }");
+        if (i) f << ',';
+        f << "\n    {\n      \"t_ms\": " << std::setprecision(3) << i * ts.slice_ms()
+          << ",\n      \"calls\": " << h.count()
+          << ",\n      \"min_ns\": " << std::setprecision(2) << conv.to_ns(h.min())
+          << ",\n      \"mean_ns\": " << conv.to_ns(h.mean())
+          << ",\n      \"p50_ns\": " << conv.to_ns(h.percentile(50.0))
+          << ",\n      \"p90_ns\": " << conv.to_ns(h.percentile(90.0))
+          << ",\n      \"p99_ns\": " << conv.to_ns(h.percentile(99.0))
+          << ",\n      \"p999_ns\": " << conv.to_ns(h.percentile(99.9))
+          << ",\n      \"max_ns\": " << conv.to_ns(h.max()) << ",\n      \"buckets\": [";
+        detail::write_buckets(f, h, conv, 0);
+        f << "]\n    }";
     }
-    std::fprintf(f, "\n  ]\n}\n");
-    bool ok = std::fclose(f) == 0;
+    f << "\n  ]\n}\n";
+    f.close();
+    const bool ok = !f.fail();
     std::fprintf(stderr, ok ? "lat: zaman serisi yazildi -> %s\n" : "lat: HATA, yazilamadi -> %s\n",
                  path.c_str());
     return ok;

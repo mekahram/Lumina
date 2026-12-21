@@ -1,5 +1,6 @@
 // Dosyaya aktarma testleri: CSV/JSON üretiliyor mu, isimler doğru kaçırılıyor mu?
 #include <lat/lat.hpp>
+#include <clocale>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -48,6 +49,23 @@ int main() {
                                   lat::ProfileMeta{"test", "mock", 1.0, 10.0}, json2.c_str()));
     std::string j2 = slurp(json2);
     CHECK(j2.find("\"buckets\": [[0.00, 3], [10.00, 1]]") != std::string::npos);
+
+    // A comma decimal separator must not change machine-readable files.
+    const std::string previous = std::setlocale(LC_NUMERIC, nullptr);
+    for (const char* locale : {"tr_TR.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"}) {
+        if (std::setlocale(LC_NUMERIC, locale)) break;
+    }
+    const lat::ProfileMeta meta{"test", "mock", 1.5, 10.0};
+    const lat::TickConverter conv(1.0);
+    CHECK(lat::write_profile_json(entries, conv, 0, meta, json.c_str()));
+    CHECK(slurp(json).find("\"99.9\": 20.00") != std::string::npos);
+    CHECK(lat::write_profile_csv(entries, conv, 0, meta, csv.c_str()));
+    CHECK(slurp(csv).find("clamped,4,35.0,8.75,2.00,") != std::string::npos);
+    lat::TimeSeries<> ts("test", conv, 1.25, 1);
+    ts.record(100, 5);
+    CHECK(lat::write_timeseries_json(ts, json.c_str()));
+    CHECK(slurp(json).find("\"slice_ms\": 1.250") != std::string::npos);
+    CHECK(std::setlocale(LC_NUMERIC, previous.c_str()) != nullptr);
 
     std::remove(csv.c_str());
     std::remove(json.c_str());
