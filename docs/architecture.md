@@ -54,9 +54,33 @@
   - `LAT_SCOPE("isim")` derleme zamanında sabit string literali bekler (`static const int` ile satır başına bir kez slot alır).
   - `-DLAT_DISABLE` tanımlandığında tüm makrolar tamamen boşalır.
 - **Mod B (`-finstrument-functions` / `lat::instrument`):**
-  - Kaynak kodu değiştirmeden tüm fonksiyon çağrılarını yakalar; keşif haritası ve **Flame Graph** (`LAT_FLAMEGRAPH=stacks.folded`) için idealdir.
-  - Süreler kapsayıcıdır ve her alt çağrı ebeveynine dıştan ölçülen kanca vergisini (`hook_tax_ns`) ekler.
-  - Darboğaz adaylarını Mod B ile bulup kesin ölçümü Mod A ile yapmak önerilen iş akışıdır.
+  - Derleyicinin giriş ve çıkış kancası eklediği çağrıları izler. `LAT_FLAMEGRAPH=stacks.folded` ile çağrı yollarını kaydeder.
+  - Darboğaz adaylarını Mod B ile bulup hassas ölçümü Mod A ile yapabilirsin.
+
+### İç içe çağrılar
+
+Her iş parçacığının kendi çağrı yığını vardır. Mod B her girişte başlangıç anını kaydeder.
+Çıkışta geçen süreyi fonksiyonun histogramına yazar ve doğrudan çağıranın alt çağrı
+toplamına bir kez ekler. Aynı fonksiyon kendisini çağırdığında da her giriş ayrı ölçülür.
+
+Örneğin tek bir iş parçacığında `A → B → C` çağrı zincirini düşün.
+
+| Fonksiyon | Tablodaki kapsayıcı süre | Flame Graph için kendi süresi (Self) |
+|---|---:|---:|
+| A | 10 ms | 10 − 4 = 6 ms |
+| B | 4 ms | 4 − 1 = 3 ms |
+| C | 1 ms | 1 ms |
+
+A'nın 10 ms süresine B ve C dahildir. Tablo satırlarını toplarsan aynı zamanı
+birden fazla kez sayarsın. Flame Graph ham sayaç değerlerinden her çağrının doğrudan
+alt çağrılarını çıkarır. Bu örnekte kendi sürelerinin toplamı 10 ms olur.
+Grafikte A'nın genişliği alt çağrılarla birlikte 10 ms'yi gösterir.
+
+Her ölçülen çağrıda giriş ve çıkış kancaları çalışır. Rapor oluşturulurken boş bir
+kanca çiftinin tipik maliyeti (`hook_tax_ns`) bir kez tahmin edilir. Tablodaki
+istatistikler saat okuma maliyetini düzeltir. Alt çağrıların kanca maliyeti
+çağıranın süresinde kalır. Bu yüzden çok kısa ve sık çağrılan fonksiyonlarda
+[derleme sırasında dışlama](integration.md#mod-b-filtreleri) faydalı olabilir.
 
 ---
 

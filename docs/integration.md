@@ -25,6 +25,7 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
     latConfig.cmake
     latConfigVersion.cmake
     latInstrumentation.cmake
+    latExcludeStdlib.cpp
     latTargets.cmake
   share/lat/tools/
     plot_profile.py
@@ -95,9 +96,58 @@ target_link_libraries(app PRIVATE lat::lat)
 | Seçenek | Varsayılan | Açıklama |
 |---|---|---|
 | `LAT_BUILD_INSTRUMENT` | `<dlfcn.h>` veya `<symLib.h>` varsa `ON`, yoksa `OFF` | Mod B (`lat::instrument`) statik kütüphanesini derle |
+| `LAT_INSTRUMENT_EXCLUDE_STDLIB` | Dosya dışlama destekleniyorsa `ON`, aksi halde `OFF` | Mod B raporlarında standart kütüphaneyi gizle |
+| `LAT_INSTRUMENT_EXCLUDE_FILES` | Boş | Derleyicinin dışlayacağı ek dosya yolu parçaları (CMake listesi) |
 | `LAT_BUILD_EXAMPLES` | Ana proje ise `ON`, alt proje ise `OFF` | `examples/` demolarını derle |
 | `LAT_BUILD_TESTS` | Ana proje ise `ON`, alt proje ise `OFF` | `tests/` ve `ctest` hedeflerini ekle |
 | `LAT_INSTALL` | Ana proje ise `ON`, alt proje ise `OFF` | `cmake --install` hedeflerini üret |
+
+### Mod B filtreleri
+
+`find_package`, `FetchContent` ve `add_subdirectory` ile Mod B etkinse
+`latInstrumentation.cmake` otomatik yüklenir. Uygulamanın veya kütüphanenin
+CMake dosyasında her hedef için yardımcı fonksiyonu bir kez çağır.
+
+```cmake
+find_package(lat CONFIG REQUIRED COMPONENTS instrument)
+add_executable(app main.cpp)
+lat_enable_instrumentation(app EXCLUDE_STDLIB ON)
+```
+
+`EXCLUDE_STDLIB OFF` ile standart kütüphaneyi tekrar dahil edebilirsin.
+Hedefte bu parametreyi belirtmezsen uygulamayı yapılandırırken verdiğin
+`-DLAT_INSTRUMENT_EXCLUDE_STDLIB=ON` veya `OFF` değeri kullanılır.
+
+**GCC** destekliyorsa Lumina, `-finstrument-functions-exclude-file-list` ile
+kendi başlıklarını ve filtre açıkken yolunda `/c++/` geçen başlıkları dışlar.
+Bu dosyalardaki fonksiyonlara ölçüm kancası eklenmez. Özel bir dizindeki
+standart kütüphane veya başka bir bağımlılık için yukarıdaki çağrıyı şöyle genişletebilirsin.
+
+```cmake
+if(LAT_CAN_EXCLUDE_INSTRUMENT_FILES)
+  lat_enable_instrumentation(app EXCLUDE_STDLIB ON
+    EXCLUDE_FILES "/third_party/foo/" "generated.cpp")
+else()
+  lat_enable_instrumentation(app EXCLUDE_STDLIB ON)
+endif()
+```
+
+[GCC dosya eşleştirmesi](https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html)
+dosya adında veya yolunda verilen metni arar. Joker karakter kullanma.
+Proje genelinde `-DLAT_INSTRUMENT_EXCLUDE_FILES="/third_party/foo/;generated.cpp"`
+verebilirsin. Hedefteki ek yollar bu listeye eklenir. Yollar virgül içeremez.
+
+**Clang ve Apple Clang** dosya dışlamayı desteklemediğinde `EXCLUDE_STDLIB ON`
+raporlama sırasında çalışır. Aynı raporu paylaşan tüm hedeflerde tanınabilen
+`std::` fonksiyonları tablodan, CSV/JSON çıktılarından ve Flame Graph'tan çıkarılır.
+Parametresi `std::array` olan bir uygulama fonksiyonu görünür kalır.
+Çözülemeyen adresler filtrelenemez ve kancaların çalışma maliyeti devam eder.
+Desteklenmeyen derleyicide `EXCLUDE_FILES` yapılandırma hatası verir.
+Bu durumda ayrı derlenebilen bağımlılıkları ölçüm uygulanmayan bir hedefte tutabilirsin.
+
+Her iki yöntemde de gizlenen fonksiyon çalışır. Çağıranın kapsayıcı süresi bu işi
+içerir. Flame Graph'ta gizlenen fonksiyonun kendi süresi en yakın görünür
+çağırana yazılır. Görünür bir üst çağrı yoksa o süre grafiğe eklenmez.
 
 ---
 

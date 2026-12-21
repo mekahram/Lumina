@@ -49,8 +49,10 @@ int main() { ...; lat::profile_report(); }
 ```cmake
 lat_enable_instrumentation(benim_programim)   # -finstrument-functions + kancalar
 ```
-Rapor program bitince stderr'e basılır. Süreler kapsayıcıdır ve her alt çağrı
-ebeveynine kanca vergisi ekler: kaba harita için iyi, nanosaniye hassasiyeti için Mod A.
+Rapor program bitince stderr'e yazılır. Tablodaki süreler alt çağrıları içerir.
+Flame Graph ise her çağrının [kendi süresini](docs/architecture.md#iç-içe-çağrılar) kullanır.
+Standart kütüphaneyi gizlemek için yukarıdaki çağrıya `EXCLUDE_STDLIB ON` ekleyebilirsin.
+[Mod B filtreleri](docs/integration.md#mod-b-filtreleri) kurulu pakette ve alt projelerde kullanılabilir.
 
 ## Sonuçları dosyaya aktarma (CSV / JSON)
 
