@@ -114,6 +114,16 @@ add_executable(app main.cpp)
 lat_enable_instrumentation(app EXCLUDE_STDLIB ON)
 ```
 
+Yalnızca kendi statik kütüphanendeki kodu ölçmek için çağrıyı o hedefe uygula.
+Uygulama bu kütüphaneyi CMake hedefi üzerinden bağladığında ölçüm desteği de gelir.
+
+```cmake
+add_library(engine STATIC engine.cpp)
+lat_enable_instrumentation(engine EXCLUDE_STDLIB ON)
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE engine)
+```
+
 `EXCLUDE_STDLIB OFF` ile standart kütüphaneyi tekrar dahil edebilirsin.
 Hedefte bu parametreyi belirtmezsen uygulamayı yapılandırırken verdiğin
 `-DLAT_INSTRUMENT_EXCLUDE_STDLIB=ON` veya `OFF` değeri kullanılır.
