@@ -47,6 +47,7 @@ namespace lat {
 // Çağıran thread/task'ı tek bir çekirdeğe sabitle. Başarılıysa true.
 inline bool pin_to_cpu(int cpu) noexcept {
 #if defined(__linux__)
+    if (cpu < 0 || cpu >= CPU_SETSIZE) return false;
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);

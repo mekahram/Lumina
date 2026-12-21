@@ -69,8 +69,15 @@ int main() {
     CHECK(b.choose_batch(noop) == 1);
 
 #if defined(__linux__)
-    CHECK(lat::pin_to_cpu(0));
-    CHECK(lat::current_cpu() == 0);
+    CHECK(!lat::pin_to_cpu(-1));
+    CHECK(!lat::pin_to_cpu(CPU_SETSIZE));
+    // A container's CPU set may exclude CPU 0. The running CPU is allowed.
+    const int allowed = sched_getcpu();
+    CHECK(allowed >= 0);
+    if (allowed >= 0 && allowed < CPU_SETSIZE) {
+        CHECK(lat::pin_to_cpu(allowed));
+        CHECK(lat::current_cpu() == allowed);
+    }
 #endif
 
     if (failures == 0) std::printf("OK: bench testleri geçti\n");
