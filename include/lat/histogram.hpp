@@ -146,7 +146,12 @@ public:
         }
     }
 
-    void reset() noexcept { *this = Histogram{}; }
+    void reset() noexcept {
+        // Histogram<16> can exceed the thread stack even when allocated on the heap.
+        counts_.fill(0);
+        count_ = sum_ = max_ = 0;
+        min_ = std::numeric_limits<std::uint64_t>::max();
+    }
 
 private:
     std::array<std::uint64_t, kBucketCount> counts_{};

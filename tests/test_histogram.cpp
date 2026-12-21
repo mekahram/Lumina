@@ -90,6 +90,16 @@ int main() {
     for (double p : {50.0, 99.0, 99.99}) CHECK(a->percentile(p) == h->percentile(p));
 
     // 6) Boş histogram ve record_n(v, 0) çökmemeli / min-max'ı bozmamalı.
+    auto large = std::make_unique<lat::Histogram<16>>();
+    large->record_n(7, 3);
+    large->record(1ULL << 48);
+    large->reset();
+    CHECK(large->count() == 0 && large->total() == 0);
+    CHECK(large->count_at_index(large->index_of(1ULL << 48)) == 0);
+    large->record(42);
+    CHECK(large->min() == 42 && large->max() == 42);
+    CHECK(large->percentile(50) == 42);
+
     H empty;
     CHECK(empty.count() == 0 && empty.percentile(99) == 0 && empty.min() == 0);
     empty.record_n(42, 0);
