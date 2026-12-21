@@ -2,6 +2,7 @@
 #include <lat/lat.hpp>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -53,6 +54,12 @@ int main() {
     CHECK(j.find("\"dropped\": 1") != std::string::npos);
     CHECK(j.find("\"t_ms\": 2.000") != std::string::npos);
     std::remove(json.c_str());
+
+    lat::TimeSeries<> invalid("invalid", conv, std::numeric_limits<double>::infinity(), 1);
+    CHECK(invalid.slice_ms() == 50.0);
+    invalid.start(0);
+    invalid.record(std::numeric_limits<lat::ticks_t>::max(), 10);
+    CHECK(invalid.dropped() == 1 && invalid.total_calls() == 0);
 
     ts.reset();
     CHECK(ts.slice_count() == 0 && ts.total_calls() == 0 && ts.dropped() == 0);

@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -34,7 +35,7 @@ public:
         : name_(std::move(name)),
           conv_(conv),
           ov_(ov),
-          slice_ms_(slice_ms > 0.0 ? slice_ms : 50.0),
+          slice_ms_(slice_ms > 0.0 && std::isfinite(slice_ms) ? slice_ms : 50.0),
           slice_ticks_(std::max<ticks_t>(1, conv.from_ns(slice_ms_ * 1e6))),
           slices_(std::max<std::size_t>(1, max_slices)) {}
 
@@ -51,7 +52,7 @@ public:
             started_ = true;
         }
         ticks_t elapsed = now > t0_ ? (now - t0_) : 0;
-        std::size_t idx = static_cast<std::size_t>(elapsed / slice_ticks_);
+        const auto idx = elapsed / slice_ticks_;
         if (idx >= slices_.size()) {
             ++dropped_;
             return;

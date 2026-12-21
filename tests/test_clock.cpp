@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
@@ -36,6 +37,10 @@ int main() {
     // 4) to_ns / from_ns tutarlı olmalı ve negatif/sıfır kenar durumlarda güvenli kalmalı.
     CHECK(std::llabs(static_cast<long long>(conv.from_ns(conv.to_ns(lat::ticks_t{1000000}))) - 1000000) <= 1);
     CHECK(conv.from_ns(-5.0) == 0);
+    CHECK(conv.from_ns(std::numeric_limits<double>::quiet_NaN()) == 0);
+    CHECK(conv.from_ns(1e300) == std::numeric_limits<lat::ticks_t>::max());
+    CHECK(lat::TickConverter(-2.0).from_ns(100) == 0);
+    CHECK(lat::TickConverter(std::numeric_limits<double>::infinity()).from_ns(100) == 0);
     CHECK(lat::TickConverter(0.0).to_ns(lat::ticks_t{10}) == 0.0);
 
     if (failures == 0) std::printf("OK: tüm clock testleri geçti (%s)\n", lat::Clock::name);

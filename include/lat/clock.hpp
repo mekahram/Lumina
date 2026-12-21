@@ -13,6 +13,8 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <cstdint>
 #include <thread>
 
@@ -124,13 +126,16 @@ struct Clock {
 class TickConverter {
 public:
     explicit TickConverter(double ticks_per_ns) noexcept
-        : ticks_per_ns_(ticks_per_ns),
-          ns_per_tick_(ticks_per_ns > 0.0 ? 1.0 / ticks_per_ns : 0.0) {}
+        : ticks_per_ns_(ticks_per_ns > 0.0 && std::isfinite(ticks_per_ns) ? ticks_per_ns : 0.0),
+          ns_per_tick_(ticks_per_ns_ > 0.0 ? 1.0 / ticks_per_ns_ : 0.0) {}
 
     double to_ns(ticks_t ticks) const noexcept { return static_cast<double>(ticks) * ns_per_tick_; }
     double to_ns(double ticks) const noexcept { return ticks * ns_per_tick_; }
     ticks_t from_ns(double ns) const noexcept {
-        return ns > 0.0 ? static_cast<ticks_t>(ns * ticks_per_ns_) : 0;
+        const double ticks = ns * ticks_per_ns_;
+        if (!(ticks > 0.0)) return 0;
+        constexpr auto limit = std::numeric_limits<ticks_t>::max();
+        return ticks >= static_cast<double>(limit) ? limit : static_cast<ticks_t>(ticks);
     }
 
     double ticks_per_ns() const noexcept { return ticks_per_ns_; }

@@ -1,6 +1,7 @@
 // Adım 6 testleri: run_at_rate hızı tutuyor mu, takılmayı response'ta görüyor mu?
 #include <lat/lat.hpp>
 #include <cstdio>
+#include <limits>
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
@@ -44,6 +45,14 @@ int main() {
     CHECK(r_bad.service->count() == 0 && r_bad.overhead_ticks == 7);
     auto r_zero = lat::run_at_rate("zero", 1000.0, 0, [] {}, conv, ov);
     CHECK(r_zero.service->count() == 0 && r_zero.response->count() == 0);
+
+    int invalid_calls = 0;
+    for (double rate : {std::numeric_limits<double>::quiet_NaN(),
+                        std::numeric_limits<double>::infinity(), 1e-300, 1e-15}) {
+        auto bad = lat::run_at_rate("invalid", rate, 10, [&] { ++invalid_calls; }, conv);
+        CHECK(bad.service->count() == 0 && bad.response->count() == 0);
+    }
+    CHECK(invalid_calls == 0);
 
     if (failures == 0) std::printf("OK: rate testleri geçti\n");
     return failures == 0 ? 0 : 1;
