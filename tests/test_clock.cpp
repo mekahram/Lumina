@@ -1,7 +1,6 @@
 // Adım 1 testleri — bağımlılıksız, basit assert tabanlı.
 #include <lat/clock.hpp>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -24,15 +23,22 @@ int main() {
     auto conv = lat::calibrate(std::chrono::milliseconds(50));
     CHECK(conv.ticks_per_ns() > 0.001 && conv.ticks_per_ns() < 10.0);
 
-    // 3) 20 ms'lik meşgul bekleme, kalibre edilmiş tick'lerle ~20 ms ölçülmeli (±%2).
+    // 3) 20 ms is a minimum wait. A preempted thread may wait longer.
+    // Bracket both clock reads so scheduling delays are not calibration errors.
     using sc = std::chrono::steady_clock;
-    auto t0 = sc::now();
-    lat::ticks_t c0 = lat::Clock::start();
-    while (sc::now() - t0 < std::chrono::milliseconds(20)) {}
-    lat::ticks_t c1 = lat::Clock::stop();
-    double ns = conv.to_ns(c1 - c0);
-    std::printf("20ms bekleme -> %.3f ms ölçüldü\n", ns / 1e6);
-    CHECK(std::fabs(ns - 20e6) / 20e6 < 0.02);
+    const auto before = sc::now();
+    const auto c0 = lat::Clock::start();
+    const auto start = sc::now();
+    auto stop = start;
+    while (stop - start < std::chrono::milliseconds(20)) stop = sc::now();
+    const auto c1 = lat::Clock::stop();
+    const auto after = sc::now();
+    using Nanoseconds = std::chrono::duration<double, std::nano>;
+    const double lower = Nanoseconds(stop - start).count();
+    const double upper = Nanoseconds(after - before).count();
+    const double ns = conv.to_ns(c1 - c0);
+    std::printf("Clock %.3f ms, steady_clock %.3f to %.3f ms\n", ns / 1e6, lower / 1e6, upper / 1e6);
+    CHECK(ns >= lower * 0.98 && ns <= upper * 1.02);
 
     // 4) to_ns / from_ns tutarlı olmalı ve negatif/sıfır kenar durumlarda güvenli kalmalı.
     CHECK(std::llabs(static_cast<long long>(conv.from_ns(conv.to_ns(lat::ticks_t{1000000}))) - 1000000) <= 1);
