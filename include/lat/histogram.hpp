@@ -105,10 +105,11 @@ public:
     // (karamsar/conservative tahmin). Sonuç gerçek max'ı aşamaz.
     std::uint64_t percentile(double p) const noexcept {
         if (count_ == 0) return 0;
-        if (p <= 0.0) return min_;
+        if (!(p > 0.0)) return min_;  // NaN dahil
         if (p >= 100.0) return max_;
-        // hedef sıra: ceil(p/100 * count), en az 1
-        double exact = p / 100.0 * static_cast<double>(count_);
+        // Önce çarp: (99.9 / 100) * 1000, 999'un hemen üstüne yuvarlanır.
+        const double exact = p * static_cast<double>(count_) / 100.0;
+        if (exact >= static_cast<double>(count_)) return max_;
         std::uint64_t rank = static_cast<std::uint64_t>(exact);
         if (static_cast<double>(rank) < exact) ++rank;
         if (rank == 0) rank = 1;

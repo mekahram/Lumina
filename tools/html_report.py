@@ -550,7 +550,7 @@ function hideTooltip() { tooltip.style.display = "none"; }
 function bucketPercentile(buckets, targetP) {
   const total = buckets.reduce((a, b) => a + b[1], 0);
   if (!total) return 0;
-  const rank = Math.max(1, Math.ceil((targetP / 100) * total));
+  const rank = Math.max(1, Math.ceil(targetP * total / 100));
   let seen = 0;
   for (const [u, c] of buckets) {
     seen += c;

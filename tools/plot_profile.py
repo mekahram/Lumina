@@ -92,7 +92,7 @@ def bucket_percentile(buckets, target_p: float) -> float:
     total = sum(c for _, c in buckets)
     if total == 0:
         return 0.0
-    rank = max(1, math.ceil((target_p / 100.0) * total))
+    rank = max(1, math.ceil(target_p * total / 100.0))
     seen = 0
     for upper, count in buckets:
         if not count:

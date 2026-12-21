@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <random>
 #include <vector>
@@ -14,7 +15,7 @@ using H = lat::Histogram<7>;
 
 // Referans: sıralı dizide aynı "ceil(p*n)" sıra tanımı.
 static std::uint64_t ref_percentile(const std::vector<std::uint64_t>& sorted, double p) {
-    double exact = p / 100.0 * static_cast<double>(sorted.size());
+    double exact = p * static_cast<double>(sorted.size()) / 100.0;
     std::size_t rank = static_cast<std::size_t>(std::ceil(exact));
     if (rank == 0) rank = 1;
     return sorted[rank - 1];
@@ -41,6 +42,13 @@ int main() {
     CHECK(H::index_of(~std::uint64_t{0}) == H::kBucketCount - 1);
 
     // 3) Küçük değerler birebir: 1..100 -> p50 = 50, p99 = 99, max = 100.
+    H boundary;
+    boundary.record_n(10, 999);
+    boundary.record(100);
+    CHECK(boundary.percentile(99.9) == 10);
+    CHECK(boundary.percentile(99.9001) == 100);
+    CHECK(boundary.percentile(std::numeric_limits<double>::quiet_NaN()) == 10);
+
     auto small = std::make_unique<H>();
     for (std::uint64_t v = 1; v <= 100; ++v) small->record(v);
     CHECK(small->percentile(50) == 50);

@@ -106,6 +106,10 @@ def main():
     assert len(xs) == 3 and xs[0] < xs[1] < xs[2]
     assert ys == [100.0, 200.0, 500.0]
 
+    boundary = [[10, 999], [100, 1]]
+    assert plot_profile.bucket_percentile(boundary, 99.9) == 10
+    assert plot_profile.bucket_percentile(boundary, 99.9001) == 100
+
     # 2) bucket_percentile ve rebin_histogram
     b = [[100.0, 50], [200.0, 40], [300.0, 9], [1000.0, 1]]
     assert plot_profile.bucket_percentile(b, 50.0) == 100.0
