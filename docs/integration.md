@@ -96,7 +96,8 @@ target_link_libraries(app PRIVATE lat::lat)
 | Seçenek | Varsayılan | Açıklama |
 |---|---|---|
 | `LAT_BUILD_INSTRUMENT` | `<dlfcn.h>` veya `<symLib.h>` varsa `ON`, yoksa `OFF` | Mod B (`lat::instrument`) statik kütüphanesini derle |
-| `LAT_INSTRUMENT_EXCLUDE_STDLIB` | Dosya dışlama destekleniyorsa `ON`, aksi halde `OFF` | Mod B raporlarında standart kütüphaneyi gizle |
+| `LAT_INSTRUMENT_EXCLUDE_STDLIB` | Derleyici dosya dışlamayı destekliyorsa `ON`, aksi halde `OFF` | Standart kütüphanenin Mod B ölçüm maliyetini azalt ve rapordan gizle |
+| `LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS` | `ON` | Clang'da `EXCLUDE_STDLIB ON` seçilen hedefler için ara başlıklar üret |
 | `LAT_INSTRUMENT_EXCLUDE_FILES` | Boş | Derleyicinin dışlayacağı ek dosya yolu parçaları (CMake listesi) |
 | `LAT_BUILD_EXAMPLES` | Ana proje ise `ON`, alt proje ise `OFF` | `examples/` demolarını derle |
 | `LAT_BUILD_TESTS` | Ana proje ise `ON`, alt proje ise `OFF` | `tests/` ve `ctest` hedeflerini ekle |
@@ -176,11 +177,24 @@ dosya adında veya yolunda verilen metni arar. Joker karakter kullanma.
 Proje genelinde `-DLAT_INSTRUMENT_EXCLUDE_FILES="/third_party/foo/;generated.cpp"`
 verebilirsin. Hedefteki ek yollar bu listeye eklenir. Yollar virgül içeremez.
 
-**Clang ve Apple Clang** dosya dışlamayı desteklemediğinde `EXCLUDE_STDLIB ON`
-raporlama sırasında çalışır. Aynı raporu paylaşan tüm hedeflerde tanınabilen
-`std::` fonksiyonları tablodan, CSV/JSON çıktılarından ve Flame Graph'tan çıkarılır.
-Parametresi `std::array` olan bir uygulama fonksiyonu görünür kalır.
-Çözülemeyen adresler filtrelenemez ve kancaların çalışma maliyeti devam eder.
+**Clang ve Apple Clang** ile `EXCLUDE_STDLIB ON` seçtiğinde CMake, derleyicinin
+standart C++ başlık dizinini bulur ve derleme dizininde ara başlıklar oluşturur.
+Örneğin `#include <vector>` yazdığında ara başlık, gerçek başlığı
+`#include_next` ile yüklerken Clang'ın `no_instrument_function` özniteliğini
+uygular. Yalnızca ilgili hedefin C++ derlemesi bu dizini kullanır. Kaynak kodunu
+ve SDK dosyalarını değiştirmen gerekmez.
+
+Derleyicinin otomatik ürettiği bazı fonksiyonlarda veya daha önce derlenmiş
+başlıklarda kancalar kalabilir. Kalan ve adı çözülebilen `std::` fonksiyonları
+aynı raporu paylaşan tüm hedeflerde tablodan, CSV/JSON çıktılarından ve Flame
+Graph'tan çıkarılır. Parametresi `std::array` olan uygulama fonksiyonu görünür kalır.
+Raporda gizlenen kancaların çalışma maliyeti sürer.
+
+CMake ilgili başlık dizinini bulamazsa veya derleyici gerekli pragma'yı
+desteklemezse yalnızca rapor filtresi uygulanır. Paylaşılan bir PCH, C++ modülü
+veya özel bir SDK ile uyumsuzluk yaşarsan `EXCLUDE_STDLIB ON` ayarını koruyup
+`-DLAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS=OFF` ile aynı davranışı seçebilirsin.
+
 Desteklenmeyen derleyicide `EXCLUDE_FILES` yapılandırma hatası verir.
 Bu durumda ayrı derlenebilen bağımlılıkları ölçüm uygulanmayan bir hedefte tutabilirsin.
 

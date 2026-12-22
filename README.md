@@ -51,7 +51,9 @@ lat_enable_instrumentation(benim_programim)   # -finstrument-functions + kancala
 ```
 Rapor program bitince stderr'e yazılır. Tablodaki süreler alt çağrıları içerir.
 Flame Graph ise her çağrının [kendi süresini](docs/architecture.md#iç-içe-çağrılar) kullanır.
-Standart kütüphaneyi gizlemek için yukarıdaki çağrıya `EXCLUDE_STDLIB ON` ekleyebilirsin.
+Standart kütüphaneyi gizlemek ve ölçüm maliyetini azaltmak için yukarıdaki çağrıya
+`EXCLUDE_STDLIB ON` ekleyebilirsin. GCC dosya filtresi kullanır. Clang destekliyorsa
+CMake standart C++ başlıklarını otomatik olarak sarar.
 [Mod B filtreleri](docs/integration.md#mod-b-filtreleri) kurulu pakette ve alt projelerde kullanılabilir.
 
 ## Sonuçları dosyaya aktarma (CSV / JSON)
