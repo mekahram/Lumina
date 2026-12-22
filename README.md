@@ -2,7 +2,18 @@
 
 [![ci](https://github.com/mekahram/Lumina/actions/workflows/ci.yml/badge.svg)](https://github.com/mekahram/Lumina/actions/workflows/ci.yml)
 
-Header-only. Adım adım birlikte geliştiriyoruz.
+Temel API başlık tabanlıdır. Mod B ve oturum kaydı için isteğe bağlı derlenen hedefler vardır.
+
+## Oturum kaydı ve analiz
+
+[Oturum kılavuzu](docs/sessions.md) CMake entegrasyonunu, zaman çizelgesini, gecikme bütçelerini, çağrı ağaçlarını, donanım sayaçlarını, örneklemeyi ve CI kontrollerini anlatır. [İki iş parçacıklı örnek](examples/trace_demo.cpp) JSON ve ikili kayıt üretir.
+
+```sh
+cmake -S . -B build -DLAT_BUILD_TRACE=ON
+cmake --build build --target trace_demo
+./build/trace_demo
+python3 tools/plot_profile.py session.lat -o session.html
+```
 
 ## Yol haritası
 1. **Saat (clock)** — x86 `rdtsc`+`lfence`, ARM64 `cntvct_el0`+`isb`, `chrono` yedeği; TSC kalibrasyonu  ✅

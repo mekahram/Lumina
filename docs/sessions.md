@@ -1,0 +1,135 @@
+# Lumina ile oturum kaydı
+
+Önce iki iş parçacığı kullanan [örneği](../examples/trace_demo.cpp) çalıştır. Örnek, kilit rekabetini görünür kılmak için yapay beklemeler kullanır. Sürelerini performans hedefi olarak alma.
+
+```sh
+cmake -S . -B build -DLAT_BUILD_TRACE=ON
+cmake --build build --config Release --target trace_demo
+./build/trace_demo
+python3 tools/plot_profile.py session.lat -o session.html
+```
+
+Visual Studio ile çalıştırılacak dosya genellikle `build/Release/trace_demo.exe` konumundadır. Kayıtlar çalışma dizinine yazılır. HTML raporu çevrimdışı açılır.
+
+## Projene bağla
+
+```cmake
+find_package(lat CONFIG REQUIRED COMPONENTS trace)
+target_link_libraries(my_app PRIVATE lat::trace)
+```
+
+Kaynak ağacını kullanıyorsan `find_package` yerine `add_subdirectory(Lumina)` kullan. `LAT_BUILD_TRACE=ON` ayarını Lumina'yı derlerken ver. Kurulu paketin Python araçları `LAT_TOOLS_DIR` dizininde bulunur.
+
+`lat::lat` eski başlık tabanlı çalışma biçimini korur. `lat::trace` bağlanan hedefte `LAT_SCOPE` ve `LAT_FUNCTION` oturuma yazar. Açık oturum yokken bu kapsamlar veri üretmez. `LAT_DISABLE` kapsam makrolarını kapatır.
+
+```cpp
+#include <lat/lat.hpp>
+using namespace std::chrono_literals;
+
+int main() {
+    lat::Config config;
+    config.memory_limit = 16 * 1024 * 1024;
+    if (!lat::initialize(config) || !lat::set_thread_name("MarketData")) return 1;
+    if (!lat::profiler::start()) return 1;
+
+    lat::PeriodicMonitor loop("ControlLoop", 1ms);
+    for (int i = 0; i < 1000; ++i) {
+        loop.tick();
+        LAT_SCOPE_BUDGET("process_message", 50us);
+        {
+            LAT_SCOPE("decode");
+            // Decode the next packet.
+        }
+    }
+    lat::profiler::stop();
+    return !lat::profiler::save("session.lat");
+}
+```
+
+Mod B için `LAT_BUILD_INSTRUMENT=ON` ve `LAT_BUILD_TRACE=ON` ile derle. `lat_enable_instrumentation(my_app EXCLUDE_STDLIB ON)` otomatik kancaları bağlar. `<lat/instrument.hpp>` üzerinden aynı `start()` ve `stop()` çağrılarını yap. Elle işaretlemeyi de kullanıyorsan `lat::trace` hedefini ayrıca bağla. `initialize()` başarılı olunca süreç oturum yönetimine geçer. Mod B'nin kapanışta aldığı eski raporun yerine `profiler::save()` kullan. İsim çözümü ve rapor filtreleri kayıt dışa aktarılırken çalışır. Derleme sırasında elenmeyen fonksiyonlar filtrelense bile tamponda yer kaplar.
+
+## Oturum sınırları ve bellek
+
+- Kontrol işlemlerini tek bir iş parçacığından çağır. `start()` yeni kayıt açar, gerekirse varsayılan ayarlarla başlatır ve önceki ölçümleri temizler. Kaydetmek istediğin sonuçları bir sonraki `start()` öncesinde dışa aktar.
+- `pause()` ve `resume()` ölçümü geçici olarak durdurup sürdürür. `reset()` veriyi siler ve etkinlik durumunu korur. Sınırı geçen açık çağrılar geçersiz sayılır. Periyot ölçümü ilk yeni tikte tekrar başlar.
+- `stop()` kaydı kapatır. Çalışanları bekleme noktasına getir veya birleştir. `initialize()`, `start()`, `reset()` ve `save()` sırasında kayıt alanlarına başka iş parçacığı erişmemeli. `save()` yalnızca duraklatılmış ya da kapalı kayıtta çalışır.
+- Her çalışan kendi `set_thread_name()` çağrısını yapar. Adın ilk 63 baytı kopyalanır. Kapsam ve metrik etiketleri adresle ayırt edilir. Aynı ölçüm için sabit adresli, kayıt dışa aktarılana kadar yaşayan bir dize kullan. Yeni çalışanlarla farklı bir havuz kurarken `stop()` ardından yeniden `initialize()` çağır. Ayrılan iş parçacığı yuvaları `reset()` ile geri verilmez.
+- Varsayılan sınırlar 8 iş parçacığı, her birinde 128 fonksiyon veya bütçe çeşidi, 64 seviye ve 8192 olaydır. `memory_limit` önceden ayrılan kayıt dizilerini sınırlar. Kalibrasyon, ayırıcı ek yükü, uygulama ve dışa aktarma belleği bu sayıya dahil değildir. `profiler::storage_bytes()` dizi boyutlarını döndürür.
+- `LAT_REALTIME_SAFE=ON` gerçek zamanlı bölümden önce kayıt belleğini hazırlar ve Mod B'nin eski otomatik kaydını kapatır. Önce `initialize()` çağır ve her çalışanı kaydet. Ölçüm sırasında kayıt yolu dinamik ayırma, mutex ve dosya erişimi kullanmaz. Saat ve CPU okumanın maliyetini hedefte doğrula. Donanımsal gerçek zaman garantisi vermez. Dosya yazma, sayaç kurma, kilit ve uygulamanın kendi bellek tahsisi gerçek zamanlı kayıt yolunun dışındadır.
+
+## Raporu yorumla
+
+**Timeline** üzerinde bir çağrıyı seçerek zaman aralığını daralt. **10 longest captured calls** içindeki satırları açarak alt çağrıları gör. CPU filtresi giriş CPU'sunu kullanır. İşlemci kimliği bilinmiyorsa `—` görünür. Giriş ve çıkış CPU'su farklı olan çağrılar sayılır. Arada gidip gelen bir iş parçacığı tespit edilemeyebilir.
+
+Üst çağrı 100 µs, doğrudan alt çağrı 60 µs sürdüyse üst çağrının kapsayıcı süresi 100 µs, kendine ait süre 40 µs olur. Flame graph bu 40 µs ile alt çağrının 60 µs değerini bir kez toplar. **Reverse call tree** yapraktan çağırana doğru ilerler. **Call graph** görünür çağıran ve çağrılan çiftlerini listeler. Gizlenmiş ya da kaydedilmemiş alt çağrıların süresi görünür üst çağrıda kalabilir. Eşzamanlı çalışan iş parçacıklarının toplam süresi duvar saati süresini aşabilir.
+
+**Session totals** tüm kayıtlı histogramları gösterir. Süreler saat okuma maliyetini içerir. Bütçeyi aşan her tamamlanmış çağrı bir ihlaldir. Olay tamponu dolunca ilk olaylar korunur ve mevcut histogramlar güncellenmeye devam eder. Fonksiyon kapasitesi aşılırsa yeni etiket kaydedilemez. Her iki kayıp `dropped` alanına girer. `overflow` yığın taşmalarını, `incomplete` yarım olayları, `rejected` reddedilen kayıt girişimlerini gösterir. Böyle bir raporda en yavaş 10 listesi yakalanan olaylarla sınırlıdır. Kalite uyarısı saat maliyetine yakın medyanları ve p99.99 için 10.000'den az örnekli serileri işaretler. Bu eşik istatistiksel güven garantisi değildir.
+
+`PeriodicMonitor` ardışık tikler arasındaki gerçek aralığı ve hedeften mutlak sapmayı tutar. Hedeften uzun her aralık bir kez sayılır. `lat::TrackedAllocator<T>` ile oluşturulan kapsayıcılar ayrılan ve geri verilen baytları raporlar. Bu değerler süreç belleğini veya sızıntıları doğrudan göstermez. `lat::ProfiledMutex` ilk `try_lock()` başarısızlıklarını ve kilit alma sürelerini toplar. `lat::CachePadded<T, 64>` ile alanları hizalayabilir, `lat::shares_cache_line<64>(&a, &b)` ile iki başlangıç adresini karşılaştırabilirsin. Satır boyutunu hedef işlemciye göre seç.
+
+## Dışa aktarma ve karşılaştırma
+
+```sh
+python3 tools/plot_profile.py session.lat --kind json -o session.json
+python3 tools/resolve_symbols.py session.json -e ./my_app -o resolved.json
+python3 tools/plot_profile.py session.json --kind perfetto -o perfetto.json
+python3 tools/plot_profile.py session.lat --kind folded --thread MarketData -o after.folded
+python3 tools/plot_profile.py session.lat --kind folded --reverse -o reverse.folded
+python3 tools/plot_profile.py before.folded after.folded --kind diff-flame -o comparison.html
+```
+
+`.lat` biçiminde `LAT1` imzası, 8 baytlık little-endian JSON üstveri uzunluğu, UTF-8 üstveri ve sabit boyutlu olaylar bulunur. Python `struct` biçimi `<IIQQIiiQ` sırasıyla iş parçacığı, fonksiyon yuvası, başlangıç ve süre (ns), derinlik, giriş ve çıkış CPU'su ile metrik değerini tutar. Ham adresleri çözmek için [sembol aracına](../tools/resolve_symbols.py) JSON ve aynı derlemenin hata ayıklama bilgili dosyasını ver. Perfetto çıktısı Chrome trace olayları kullanır. Fark grafiğinde kırmızı artış, mavi azalış, gri yaklaşık sabit değer demektir. Toplam süreleri farklı koşularda normalize edilmiş payı, eşit iş yükünde mutlak zamanı incele.
+
+## Tekrarlı ölçüm ve CI
+
+```sh
+python3 tools/check_regression.py --baseline b1.json b2.json b3.json \
+  --candidate c1.json c2.json c3.json --metric p99 --max-regression 5 \
+  --tolerance-ns 20 -o comparison.json
+```
+
+Klasik profil, benchmark ve oturum kayıtları kabul edilir. Her seri için koşuların seçilen metriği üzerinden aritmetik ortalama, örnek standart sapması ve yaklaşık %95 Student t güven aralığı hesaplanır. Koşular bağımsız ve karşılaştırılabilir olmalı. Tek koşuda sapma ve aralık boştur. Karar sınırı referans ortalamasının %105'i artı 20 ns olur. Aralık karar eşiği olarak kullanılmaz. Eksik seri veya regresyon çıkış kodu 1 üretir. `--strict` adayda kayıt kaybı ya da bütçe ihlalini de hata kabul eder. Geçersiz girdi ve katı kontrol hataları kod 2 döndürür.
+
+## Canlı ve uzak inceleme
+
+```sh
+python3 tools/serve_profile.py session.lat --port 8765
+# On the viewer machine
+ssh -N -L 8765:127.0.0.1:8765 user@host
+```
+
+[Paneli aç](http://127.0.0.1:8765/). Sunucu yalnızca yerel bağlantıları kabul eder. Güvenilir kayıt dosyalarını kullan. Her yeni oturumu geçici bir `.lat` dosyasına kaydet ve tamamlandıktan sonra aynı dizindeki `session.lat` dosyasını atomik olarak değiştir. Panel üç saniyede bir kontrol eder. Geçersiz güncellemede son geçerli raporu tutar. VxWorks üzerinde Python yoksa dosyayı analiz bilgisayarına taşı ve paneli orada çalıştır. Ölçüm iş parçacığından ağ trafiği üretilmez.
+
+## Donanım sayaçları
+
+```cpp
+lat::HardwareCounter counter(lat::Counter::cycles);
+if (counter.start()) {
+    run_workload();
+    auto value = counter.stop();
+    if (value.valid) value.record("cycles");
+}
+```
+
+Sayaç penceresini aynı iş parçacığında başlatıp bitir. `record` açık oturuma ham toplamı ekler. Çevrim sayısını doğrudan gecikmeye dönüştürme.
+
+- Linux [perf_event_open](https://man7.org/linux/man-pages/man2/perf_event_open.2.html) ile kullanıcı alanında `cycles`, `instructions`, `cache_misses` ve `branch_misses` sunar. Destek ve izinler sisteme bağlıdır. `running_ns` değeri `enabled_ns` değerinden küçükse sayaç zamanın bir bölümünde çalışmıştır. Otomatik ölçekleme yapılmaz.
+- Windows [QueryThreadCycleTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime) üzerinden yalnızca iş parçacığı çevrimlerini okur.
+- VxWorks için `lat::HardwareCounter counter(event, read_board_counter)` kullan. BSP aracılığıyla `bool read_board_counter(lat::Counter, std::uint64_t&) noexcept` fonksiyonunu sağla. Taşmaları genişletilmiş, artan sayacı döndür. Erişim yoksa `false` döndür. Kart adaptörü verilmediğinde yerleşik sayaç başlatılmaz.
+
+## Örnekleme
+
+```sh
+# Linux
+python3 tools/sample_profile.py --hz 997 -o sampled.html --record ./my_app
+python3 tools/sample_profile.py --perf perf-script.txt --hz 997 -o sampled.folded
+# Windows
+python tools/sample_profile.py -o capture.etl --wpr my_app.exe
+python tools/sample_profile.py --csv stacks.csv --hz 1000 -o sampled.html
+# Board samples
+python3 tools/sample_profile.py --csv board.csv --hz 500 --binary app.elf -o sampled.svg
+```
+
+Linux [perf record](https://man7.org/linux/man-pages/man1/perf-record.1.html) çağrı yığınının çözülebilmesi için `-g -fno-omit-frame-pointer` ile derle. Windows [WPR](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options) komutu benzersiz oturum adıyla **sistem genelinde** CPU kaydı alır. ETL başka süreçler hakkında bilgi içerebilir. WPA'da ilgilendiğin süreci filtrele ve her yığın için bir satır içeren UTF-8 CSV hazırla. `Stack` sütununda kökten yaprağa noktalı virgülle ayrılmış isimler olmalı. `Count` ve `CPU` isteğe bağlıdır. Farklı biçimler için `--separator` ve `--leaf-first` kullan. Frekansı gerçek kayıt ayarıyla eşleştir. Grafikteki süre, örnek sayısının nominal frekansa bölümüdür.
+
+VxWorks zamanlayıcı veya PMU geri çağrısını kartın BSP'si kurar. Her bağımsız üretici için önceden bir `static lat::SampleBuffer<4096, 16> samples;` oluştur. Enstrümantasyonsuz geri çağrıda kesilen bağlamın adresini `samples.record_pc(pc, cpu)` ile veya adres dizisini `samples.record(frames, depth, cpu)` ile aktar. Aynı tampona eşzamanlı yazma. Kaynağı durdurduktan sonra `dropped()` ve `truncated()` değerlerini kontrol et, ardından `samples.save_csv("board.csv")` çağır. Tampon kesme kaynağını kurmaz ve yığını kendi başına çözmez.
