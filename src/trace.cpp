@@ -19,6 +19,7 @@ struct Slot {
     const void* fn = nullptr;
     Kind kind{};
     std::uint64_t budget = 0, violations = 0, sum = 0;
+    std::uint64_t interval_min = UINT64_MAX, interval_max = 0;
     Histogram<3> hist;
 };
 struct Event {
@@ -244,6 +245,8 @@ void leave(Token token, std::uint64_t value) noexcept {
     if (slot.kind == Kind::period) {
         ns = value > slot.budget ? value - slot.budget : slot.budget - value;
         slot.violations += value > slot.budget;
+        slot.interval_min = std::min(slot.interval_min, value);
+        slot.interval_max = std::max(slot.interval_max, value);
     } else if (slot.budget && ns > slot.budget) {
         ++slot.violations;
     }
@@ -334,7 +337,10 @@ bool save(const std::string& path) {
                  << ",\"value\":" << s.sum << ",\"calls\":" << h.count()
                  << ",\"total_ns\":" << h.total() << ",\"min_ns\":" << h.min()
                  << ",\"p50_ns\":" << h.percentile(50) << ",\"p99_ns\":" << h.percentile(99)
-                 << ",\"max_ns\":" << h.max() << '}';
+                 << ",\"max_ns\":" << h.max();
+            if (s.kind == Kind::period)
+                meta << ",\"interval_min_ns\":" << s.interval_min << ",\"interval_max_ns\":" << s.interval_max;
+            meta << '}';
         }
         meta << "]}";
     }

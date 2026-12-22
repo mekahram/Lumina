@@ -9,4 +9,7 @@
 #include "scope.hpp"
 #include "bench.hpp"
 #include "rate.hpp"
+#ifdef LAT_TRACE_SCOPES
+#include "metrics.hpp"
+#endif
 #include "timeseries.hpp"

@@ -135,6 +135,11 @@ if(LAT_BUILD_EXAMPLES)
     target_link_libraries(${ex} PRIVATE lat)
   endforeach()
 
+  if(LAT_BUILD_TRACE)
+    add_executable(trace_demo examples/trace_demo.cpp)
+    target_link_libraries(trace_demo PRIVATE lat::trace)
+  endif()
+
   # Aynı kod, iki mod:
   add_executable(profile_demo_scope examples/profile_demo.cpp)
   target_link_libraries(profile_demo_scope PRIVATE lat)
@@ -162,6 +167,9 @@ if(LAT_BUILD_TESTS)
   add_test(NAME clock_chrono COMMAND test_clock_chrono)
 
   if(LAT_BUILD_TRACE)
+    add_executable(test_metrics tests/test_metrics.cpp)
+    target_link_libraries(test_metrics PRIVATE lat::trace)
+    add_test(NAME metrics COMMAND test_metrics)
     add_executable(test_trace tests/test_trace.cpp)
     target_link_libraries(test_trace PRIVATE lat::trace)
     add_test(NAME trace COMMAND test_trace)
