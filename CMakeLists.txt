@@ -233,6 +233,9 @@ if(LAT_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mode_b_demo.py"
         "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output")
       set_tests_properties(mode_b_capture PROPERTIES FIXTURES_REQUIRED mode_b_capture)
+      add_test(NAME mode_b_reports COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/mode_b/run.py"
+        --app "$<TARGET_FILE:mode_b_demo>" --runs 2 --out "${CMAKE_CURRENT_BINARY_DIR}/mode-b-reports")
     endif()
     add_test(NAME trace_reports COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reports.py)
     add_test(NAME plot_tools COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plot.py)

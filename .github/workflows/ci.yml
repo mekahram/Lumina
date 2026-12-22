@@ -80,7 +80,7 @@ jobs:
         run: |
           cmake -S . -B bounded -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLAT_REALTIME_SAFE=ON
           cmake --build bounded -j --target trace_demo mode_b_demo test_metrics test_trace test_trace_hooks
-          ctest --test-dir bounded -R '^(metrics|trace|trace_hooks|mode_b_demo|mode_b_capture)$' --output-on-failure
+          ctest --test-dir bounded -R '^(metrics|trace|trace_hooks|mode_b_demo|mode_b_capture|mode_b_reports)$' --output-on-failure
           ./bounded/trace_demo
           python3 tools/plot_profile.py session.lat -o report.html
           python3 tools/plot_profile.py session.json --kind perfetto -o chrome.json

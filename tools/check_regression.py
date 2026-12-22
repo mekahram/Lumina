@@ -26,7 +26,7 @@ def stats(values):
     return dict(runs=n, mean_ns=mean, stddev_ns=sd, ci95_ns=interval)
 
 
-def series(paths, metric, enforce):
+def series(paths, metric, enforce, kinds=None):
     values = {}
     for path in paths:
         doc = read(path)
@@ -38,6 +38,8 @@ def series(paths, metric, enforce):
             if enforce and any(thread.get(k) for k in ("overflow", "incomplete", "dropped")):
                 raise ValueError(f"{path} contains incomplete data")
             for e in thread["entries"]:
+                if kinds is not None and e.get("kind") not in kinds:
+                    continue
                 name = e["name"]
                 if "threads" in doc:
                     lane = thread["name"] or str(thread["id"])
