@@ -101,6 +101,8 @@ if(LAT_INSTALL)
     tools/resolve_symbols.py
     tools/html_report.py
     tools/flamegraph.py
+    tools/trace_report.py
+    tools/trace.html
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
   )
   install(EXPORT latTargets
@@ -212,6 +214,7 @@ if(LAT_BUILD_TESTS)
   # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
+    add_test(NAME trace_reports COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reports.py)
     add_test(NAME plot_tools COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plot.py)
     add_test(NAME resolve_symbols COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resolve_symbols.py)
   endif()

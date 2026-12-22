@@ -21,6 +21,7 @@ if _TOOLS_DIR not in sys.path:
 
 import flamegraph  # noqa: E402
 import html_report  # noqa: E402
+import trace_report  # noqa: E402
 
 
 # --- Veri yükleme ve saf Python hesaplamalar (bağımlılıksız) ----------------
@@ -553,7 +554,8 @@ def main():
     ap.add_argument("-o", "--output", default="latency.png",
                     help="output file (.png, .svg, .pdf or interactive .html)")
     ap.add_argument("--kind",
-                    choices=["percentile", "hist", "summary", "breakdown", "diff", "all", "timeseries", "heatmap"],
+                    choices=["percentile", "hist", "summary", "breakdown", "diff", "all", "timeseries", "heatmap",
+                             "diff-flame", "perfetto", "json", "folded"],
                     default="percentile", help="chart type for PNG, SVG and PDF files")
     ap.add_argument("--html", metavar="PATH",
                     help="also write an interactive HTML report")
@@ -561,7 +563,14 @@ def main():
                     help="metric to compare (default: 99)")
     ap.add_argument("--only", nargs="*", help="include names containing any of these strings")
     ap.add_argument("--title", default="", help="custom title")
+    ap.add_argument("--thread", help="thread name or id for folded trace export")
+    ap.add_argument("--reverse", action="store_true", help="export leaf-first folded stacks")
     args = ap.parse_args()
+    if args.kind == "diff-flame":
+        doc = trace_report.differential(args.files)
+        output = "comparison.html" if args.output == "latency.png" else args.output
+        trace_report.export(doc, output, args.kind, args.title)
+        return
 
     # 1) Mod B .folded dosyası -> Flame Graph (HTML veya SVG, matplotlib gerektirmez)
     if len(args.files) == 1 and args.files[0].lower().endswith(".folded"):
@@ -574,8 +583,18 @@ def main():
         return
 
     # 2) mode="timeseries" JSON otomatik algılama
-    with open(args.files[0], encoding="utf-8") as f:
-        first_doc = json.load(f)
+    first_doc = trace_report.read(args.files[0])
+    if first_doc.get("mode") == "trace":
+        if len(args.files) != 1:
+            ap.error("Supply one session at a time")
+        defaults = {"perfetto": "perfetto.json", "json": "trace.json", "folded": "trace.folded"}
+        out = defaults.get(args.kind, "session.html") if args.output == "latency.png" else args.output
+        trace_report.export(first_doc, out, args.kind, args.title, args.thread, args.reverse)
+        if args.html:
+            trace_report.export(first_doc, args.html, "html", args.title)
+        return
+    if args.kind in ("perfetto", "json", "folded"):
+        ap.error("This export requires a trace session")
     if first_doc.get("mode") == "timeseries":
         out_is_html = args.output.lower().endswith((".html", ".htm"))
         ts_title = args.title or f"lat Time Series — {first_doc.get('name', Path(args.files[0]).name)}"

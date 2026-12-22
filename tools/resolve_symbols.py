@@ -105,11 +105,15 @@ def lookup(binary, tool, addresses, offsets=False):
 
 
 def resolve(data, binary, tool=None, load_base=None, image_base=None, parser="auto"):
-    if not isinstance(data, dict) or data.get("mode") != "instrument" or not isinstance(data.get("entries"), list):
+    if isinstance(data, dict) and data.get("mode") == "trace":
+        entries = [e for t in data["threads"] for e in t["entries"] if e["kind"] in ("function", "sample")]
+    elif isinstance(data, dict) and data.get("mode") == "instrument" and isinstance(data.get("entries"), list):
+        entries = data["entries"]
+    else:
         raise ValueError("Expected a Mode B JSON profile with mode 'instrument' and an entries array")
     parse = address_parser(parser)
     groups = {}
-    for entry in data["entries"]:
+    for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
             raise ValueError("Each entry must have a string name")
         raw = entry["name"].strip()
