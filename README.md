@@ -124,7 +124,7 @@ python3 tools/plot_profile.py ts.json -o ts.html                        # etkile
 python3 tools/plot_profile.py ts.json --kind timeseries -o ts.png       # PNG (matplotlib)
 python3 tools/plot_profile.py ts.json --kind heatmap -o heat.png        # sadece 2D Heatmap
 
-# Mod B Flame Graph (zoom + canlı arama, matplotlib GEREKTİRMEZ):
+# Mod B Flame Graph (namespace filtreleri, kısa template adları, en sıcak çağrı yolu):
 LAT_FLAMEGRAPH=stacks.folded ./build/profile_demo_instr
 python3 tools/plot_profile.py stacks.folded -o flame.html               # etkileşimli HTML Flame Graph
 python3 tools/plot_profile.py stacks.folded -o flame.svg                # saf vektör SVG Flame Graph

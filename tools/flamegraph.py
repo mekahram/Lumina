@@ -183,6 +183,82 @@ def main():
 
 
 _VIEW_JS = r"""
+// Keep the complete symbol as the identity for search, navigation and ranking.
+function shortenTemplates(name) {
+  let result = "", last = 0, depth = 0;
+  for (let i = 0; i < name.length; ++i) {
+    if (name[i] === "<") {
+      // Preserve comparison and shift operators and compiler lambda labels.
+      if (name.slice(Math.max(0, i-8), i) === "operator") {
+        if (name[i+1] === "<") ++i;
+        continue;
+      }
+      if (!depth && (!/[\w>$]/.test(name[i-1] || "") || name.startsWith("<lambda", i))) continue;
+      if (!depth) result += name.slice(last, i);
+      depth++;
+    } else if (depth && name[i] === ">" && --depth === 0) {
+      result += "<…>";
+      last = i + 1;
+    }
+  }
+  return depth ? name : result + name.slice(last);
+}
+
+const symbols = new Map();
+function symbolInfo(name) {
+  if (symbols.has(name)) return symbols.get(name);
+  const short = shortenTemplates(name);
+  // Strip argument lists before examining the owner. A std:: argument is
+  // common in application code, including callbacks and nested signatures.
+  let head = short.replace(/\[abi:[^\]]*\]/g, "").replace(/<…>/g, "");
+  while (/\([^()]*\)/.test(head)) head = head.replace(/\([^()]*\)/g, "");
+  head = head.replace(/\{lambda[^}]*\}|<lambda[^>]*>/g, "$lambda");
+  const qualified = head.replace(/\boperator\b.*$/, "operator")
+    .replace(/(?:\s+(?:const|volatile|noexcept|&{1,2}))+$/, "").trim().split(/\s+/).pop();
+  const parts = qualified.split("::");
+  const method = parts[parts.length - 1];
+  const info = {
+    short, qualified,
+    standard: /^(std|__gnu_cxx|__cxxabiv1)::/.test(qualified),
+    runtime: /^(?:lat::|__libc_|__cxa_|_start$|\?\?)/.test(qualified) || name.startsWith("??"),
+    ctor: parts.length > 1 && method.replace(/^~/, "") === parts[parts.length - 2],
+    lambda: /(?:^|::)(?:\$_\d+|\$lambda|lambda_\d+|'lambda[^']*')(?:::|$)/.test(qualified)
+  };
+  symbols.set(name, info);
+  return info;
+}
+
+function namespaceList(value) {
+  return value.split(",").map(ns => ns.trim().replace(/::$/, "")).filter(Boolean);
+}
+
+function makeHidden(options) {
+  const apps = namespaceList(options.apps || "");
+  const vendors = namespaceList(options.vendors || "");
+  const classify = options.application || options.standard || options.third || options.ctors || options.lambdas;
+  return name => {
+    if (options.hidden && options.hidden.some(part => name.includes(part))) return true;
+    if (!classify) return false;
+    const info = symbolInfo(name);
+    const belongs = ns => info.qualified.startsWith(ns + "::");
+    if (options.application && (apps.length ? !apps.some(belongs) :
+        info.standard || info.runtime || vendors.some(belongs))) return true;
+    return !!((options.standard && info.standard) || (options.third && vendors.some(belongs)) ||
+              (options.ctors && info.ctor) || (options.lambdas && info.lambda));
+  };
+}
+
+// Keep the widest visible child at each level without changing recorded times.
+function keepHotPath(root) {
+  let node = root;
+  while (node.children.length) {
+    const child = node.children.reduce((a,b) => a.total >= b.total ? a : b);
+    node.children = [child];
+    child.start = 0;
+    node = child;
+  }
+}
+
 // Keep original references for navigation. Recompute inclusive time only
 // when isolating stacks. Hiding a wrapper promotes its children in place.
 function buildView(focus, match, isolate, hidden, withinMatch = false) {
@@ -191,7 +267,7 @@ function buildView(focus, match, isolate, hidden, withinMatch = false) {
     const hit = source !== ROOT && match(source.name);
     if (hit && !inside) matched += source.total;
     const self = !isolate || hit || inside ? source.self : 0;
-    const skip = parent && hidden.some(part => source.name.includes(part));
+    const skip = parent && hidden(source.name);
     const frame = {source, caller, hit, self, start, children:[]};
     let total = 0;
     for (const child of source.children) {
@@ -259,6 +335,17 @@ input[type=checkbox] { accent-color:#3279f0; }
 label, .hint, #matchInfo, #status, #error { color:var(--muted); font-size:13px; line-height:1.5; }
 label { display:flex; align-items:center; gap:5px; }
 #error { color:#ff7785; }
+.presets { display:flex; flex-wrap:wrap; gap:6px; width:100%; }
+.presets label { font-size:12px; cursor:pointer; border:1px solid var(--border); border-radius:5px; background:var(--surface); padding:6px 9px; }
+.presets input { margin:0 2px 0 0; }
+.presets label:hover { color:white; border-color:#8397b6; }
+.presets label:has(:checked) { background:#102e5d; border-color:var(--accent); color:#e4efff; }
+#namespaces { flex:1 0 100%; font-size:12px; color:var(--muted); }
+#namespaces summary { cursor:pointer; color:#83c3ff; width:fit-content; }
+#namespaces .bar { margin-top:10px; gap:14px; }
+#namespaces label { flex:1 1 320px; flex-wrap:wrap; }
+#namespaces input { flex:1 1 200px; min-width:0; }
+#namespaces p { margin:8px 0 0; line-height:1.6; }
 #status { overflow-wrap:anywhere; }
 #matchInfo { color:#83c3ff; font-variant-numeric:tabular-nums; }
 .layout { display:grid; grid-template-columns:minmax(0, 1fr) 330px; gap:14px; align-items:start; }
@@ -298,6 +385,24 @@ svg { display:block; width:100%; height:auto; touch-action:pan-y; user-select:no
     </div>
   </header>
   <div class="filters">
+    <div class="presets" role="group" aria-label="Quick filters">
+      <label title="Keep application namespaces. Without a list, hide recognized library, runtime and unknown frames."><input id="application" type="checkbox">Application Only</label>
+      <label title="Hide standard library functions. Application functions with standard library arguments stay visible."><input id="standard" type="checkbox">Hide Standard Library</label>
+      <label title="Hide functions in the third-party namespace list."><input id="third" type="checkbox">Hide Third Party</label>
+      <label><input id="ctors" type="checkbox">Hide Constructors &amp; Destructors</label>
+      <label title="Shorten labels to &lt;…&gt;. Hover for full signatures."><input id="templates" type="checkbox">Collapse Templates</label>
+      <label><input id="lambdas" type="checkbox">Hide Lambda Functions</label>
+      <label title="Follow the visible child with the largest total time at every level. Widths keep their original scale."><input id="hotPath" type="checkbox">Show Hot Path Only</label>
+    </div>
+    <details id="namespaces">
+      <summary>Customize namespaces</summary>
+      <div class="bar">
+        <label>Application namespaces<input id="apps" placeholder="e.g. trading, engine"></label>
+        <label>Third-party namespaces<input id="vendors" value="boost, Eigen, fmt, absl, folly, spdlog, google, tbb, asio, nlohmann"></label>
+      </div>
+      <p>Enter comma-separated, case-sensitive names. Application Only uses your list when supplied.
+        Otherwise it hides known library, runtime and unresolved frames. Hide Third Party uses the second list.</p>
+    </details>
     <input type="search" id="search" aria-label="Find a function" placeholder="Find a function…  /">
     <label><input id="regex" type="checkbox">Regex</label>
     <label><input id="case" type="checkbox">Match case</label>
@@ -392,6 +497,10 @@ function focusFrame(frame) {
   refresh();
 }
 
+function displayName(name) {
+  return $("templates").checked ? symbolInfo(name).short : name;
+}
+
 function renderRanks() {
   const key = $("sort").value;
   const box = $("hot");
@@ -407,7 +516,7 @@ function renderRanks() {
       button.className = "rank";
       button.title = row.name;
       const label = document.createElement("span");
-      label.textContent = row.name;
+      label.textContent = displayName(row.name);
       const detail = document.createElement("small");
       detail.textContent = `Self ${fmtNs(row.self)}   ·   Total ${fmtNs(row.total)}   ·   ${(100*row[key]/view.root.total).toFixed(2)}%`;
       const bar = document.createElement("i");
@@ -456,24 +565,32 @@ function refresh() {
     return;
   }
   const hidden = $("hide").value.split(",").map(s => s.trim()).filter(Boolean);
+  const isHidden = makeHidden({
+    hidden, apps:$("apps").value, vendors:$("vendors").value,
+    application:$("application").checked, standard:$("standard").checked,
+    third:$("third").checked, ctors:$("ctors").checked, lambdas:$("lambdas").checked
+  });
+  while (trail.length > 1 && isHidden(trail[trail.length-1].name)) trail.pop();
   const focus = trail[trail.length - 1];
   const isolate = !!query && $("only").checked;
   // A descendant of an isolated match still belongs to the selected stacks.
   const withinMatch = isolate && trail.slice(1, -1).some(node => match(node.name));
-  view = buildView(focus, match, isolate, hidden, withinMatch);
+  view = buildView(focus, match, isolate, isHidden, withinMatch);
+  if ($("hotPath").checked) keepHotPath(view.root);
   view.minimum = Math.max($("minTime").value * $("unit").value,
                           view.root.total * ($("minShare").value / 100));
   rows = rankFrames(view.root, view.minimum);
-  $("status").textContent = `${fmtNs(view.root.total)} in view · ${(100*view.root.total/ROOT.total).toFixed(2)}% of profile`;
+  const mode = $("hotPath").checked ? "Hot path · " : "";
+  $("status").textContent = `${mode}${fmtNs(view.root.total)} in view · ${(100*view.root.total/ROOT.total).toFixed(2)}% of profile`;
   $("matchInfo").textContent = query
     ? `Matched ${fmtNs(view.matched)} · ${(100*view.matched/focus.total).toFixed(2)}% of focus`
     : `${rows.length} function${rows.length === 1 ? "" : "s"} · ${fmtNs(ROOT.total)} total`;
   const path = $("path");
   path.replaceChildren();
   trail.forEach((node, i) => {
-    if (i && node !== focus && hidden.some(part => node.name.includes(part))) return;
+    if (i && node !== focus && isHidden(node.name)) return;
     const button = document.createElement("button");
-    button.textContent = i ? node.name : "All stacks";
+    button.textContent = i ? displayName(node.name) : "All stacks";
     button.title = node.name;
     button.onclick = () => { trail.length = i + 1; refresh(); };
     path.append(button);
@@ -523,7 +640,8 @@ function draw() {
       stroke:frame.hit ? "#ffabb3" : "#090e17", "stroke-width":frame.hit ? 1.4 : .6}));
     const max = Math.floor((w-12)/7.5);
     if (max >= 3) {
-      const label = name.length <= max ? name : name.slice(0, max-1) + "…";
+      const text = displayName(name);
+      const label = text.length <= max ? text : text.slice(0, max-1) + "…";
       g.append(el("text", {x:x+5, y:y+18, "font-size":12, fill:"#f4f7ff",
         "font-family":"ui-monospace,Menlo,monospace", "pointer-events":"none"}, label));
     }
@@ -573,9 +691,10 @@ document.querySelectorAll(".filters input, .filters select").forEach(input => {
 $("clear").onclick = () => {
   for (const input of document.querySelectorAll(".filters input")) {
     if (input.type === "checkbox") input.checked = false;
-    else input.value = "";
+    else input.value = input.defaultValue;
   }
   $("unit").value = "1";
+  $("namespaces").open = false;
   refresh();
 };
 window.addEventListener("resize", draw);

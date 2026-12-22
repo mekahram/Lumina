@@ -76,7 +76,7 @@ def test_flame_filters():
     script = "const ROOT = " + json.dumps(tree) + ";\n" + flamegraph._VIEW_JS + r"""
 const assert = require("assert").strict;
 const match = name => name === "parse";
-const view = buildView(ROOT, match, false, ["std::"]);
+const view = buildView(ROOT, match, false, makeHidden({standard:true}));
 assert.equal(view.root.total, 10000);
 assert.equal(view.matched, 6500);
 const rows = rankFrames(view.root, 0);
@@ -86,11 +86,64 @@ assert.equal(parse.self, 6500);
 assert.equal(parse.largest.total, 5000);
 assert.equal(parse.largest.start, 3000);
 assert(!rows.some(r => r.name === "std::wrapper"));
-const filtered = buildView(ROOT, match, true, []);
+const filtered = buildView(ROOT, match, true, makeHidden({}));
 assert.equal(filtered.root.total, 6500);
 assert.equal(rankFrames(filtered.root, 2000).find(r => r.name === "parse").total, 5000);
-assert.equal(buildView(ROOT, () => false, true, []).root.total, 0);
+assert.equal(buildView(ROOT, () => false, true, makeHidden({})).root.total, 0);
 assert.equal(ROOT.total, 10000);
+
+// Namespace checks must not match return types, template arguments or parameters.
+const app = makeHidden({application:true, vendors:"boost, Eigen, fmt"});
+assert(app("void std::__1::sort<int>(int*)"));
+assert(app("fmt::v11::format()"));
+assert(app("?? +0x1111"));
+assert(!app("std::string engine::format<fmt::tag>(std::vector<int> const&)"));
+assert(!app("main"));
+const owned = makeHidden({application:true, apps:"engine, trading::book"});
+assert(!owned("engine::run()"));
+assert(!owned("void trading::book::open<int>()"));
+assert(owned("engine_extra::run(engine::Order)"));
+assert(owned("main"));
+const vendor = makeHidden({third:true, vendors:"boost, Eigen, custom::lib"});
+assert(vendor("Eigen::Matrix<double, 3, 3>::sum()"));
+assert(vendor("custom::lib::send()"));
+assert(!vendor("custom::library::send()"));
+assert(!vendor("engine::run(boost::thread)"));
+assert(makeHidden({hidden:["legacy"]})("legacy::run()"));
+const special = makeHidden({ctors:true, lambdas:true});
+assert(special("engine::Book<int>::Book()"));
+assert(special("engine::Book<int>::~Book()"));
+assert(special("engine::run()::$_0::operator()() const"));
+assert(special("engine::run()::{lambda(int)#1}::operator()(int) const"));
+assert(!special("engine::Book<int>::read(std::function<void (int)>)"));
+assert(!special("engine::submit<engine::run()::$_0>()"));
+assert.equal(shortenTemplates("Book<std::vector<std::pair<int, double>>>::get<3>()"),
+             "Book<…>::get<…>()");
+assert.equal(shortenTemplates("Book<int>::operator<(Book<int> const&)"),
+             "Book<…>::operator<(Book<…> const&)");
+assert.equal(shortenTemplates("operator<<(int)"), "operator<<(int)");
+assert.equal(shortenTemplates("func<partial"), "func<partial");
+
+// Short labels must not merge specializations or change the saved profile.
+const sample = {name:"all",total:9,self:0,children:[
+  {name:"engine::read<int>()",total:4,self:4,children:[]},
+  {name:"engine::read<long>()",total:5,self:5,children:[]}
+]};
+const visible = buildView(sample, name => name.includes("long"), false, owned);
+assert.deepEqual(rankFrames(visible.root, 0).filter(r => r.name.startsWith("engine::"))
+                 .map(r => r.self), [4, 5]);
+assert.equal(visible.matched, 5);
+assert.equal(symbolInfo(sample.children[0].name).short, symbolInfo(sample.children[1].name).short);
+keepHotPath(visible.root);
+assert.equal(visible.root.children.length, 1);
+assert.equal(visible.root.children[0].source.name, "engine::read<long>()");
+assert.equal(visible.root.children[0].start, 0);
+assert.equal(visible.root.children[0].total, 5);
+assert.equal(sample.children.length, 2);
+keepHotPath(view.root);
+assert.deepEqual(rankFrames(view.root, 0).map(r => r.name), ["main", "parse"]);
+assert.equal(view.root.total, ROOT.total);
+assert.equal(view.root.children[0].children[0].total, 5000);
 """
     subprocess.run([node, "-"], input=script, text=True, check=True)
 
@@ -207,6 +260,13 @@ def main():
         )
         fg_html = out_fg_html.read_text(encoding="utf-8")
         assert "on_message" in fg_html and "Reset zoom" in fg_html
+        for control in ("Application Only", "Hide Standard Library", "Hide Third Party",
+                        "Hide Constructors &amp; Destructors", "Collapse Templates",
+                        "Hide Lambda Functions", "Show Hot Path Only", "Customize namespaces"):
+            assert control in fg_html
+        if shutil.which("node"):
+            script = fg_html.split("<script>", 1)[1].split("</script>", 1)[0]
+            subprocess.run(["node", "--check"], input=script, text=True, check=True)
         svg_txt = out_fg_svg.read_text(encoding="utf-8")
         assert "<svg" in svg_txt and "parse" in svg_txt
         assert "62.50%" in svg_txt and "total:" in svg_txt

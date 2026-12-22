@@ -65,9 +65,21 @@ Sabit hızda gelen yükte bir takılma yaşandığında kuyruğa giren istekler 
 - Her yatay kutunun genişliği o fonksiyonun **kapsayıcı toplam süresine** orantılıdır; kutuların tepesindeki açık yüzeyler ise o fonksiyonun kendi (**self / exclusive**) süresidir.
 
 HTML sürümünde (`-o flame.html`) tüm inceleme tarayıcıda, çevrimdışı çalışır.
+Filtreleri birlikte kullanabilir, **Clear filters** ile sıfırlayabilirsin.
+Sınıflandırma fonksiyon adlarına dayanır. Derleyicinin ürettiği adlar farklılık
+gösterebilir. Gizlenen bir fonksiyonun alt çağrıları görünür kalır.
+[Derleme veya raporlama sırasında dışlanan](integration.md#mod-b-filtreleri)
+fonksiyonları görmek için o filtreleri kapatıp yeni kayıt alman gerekir.
 
 | Kontrol | İşlev |
 |---|---|
+| **Application Only** | **Customize namespaces** altında `trading, engine` gibi bir liste girersen yalnızca bu kapsamları ve alt kapsamlarını gösterir. Liste boşken bilinen kütüphaneleri, çalışma zamanı yardımcılarını ve çözülemeyen adresleri gizler. |
+| **Hide Standard Library** | Standart kütüphane fonksiyonlarını gizler. Parametresi `std::vector` olan uygulama fonksiyonlarını korur. |
+| **Hide Third Party** | `boost`, `Eigen`, `fmt` gibi kütüphaneleri gizler. **Customize namespaces** altında listeyi düzenleyebilirsin. |
+| **Hide Constructors & Destructors** | Tanınabilen kurucu ve yıkıcı fonksiyonları gizler. |
+| **Collapse Templates** | Örneğin `Book<std::vector<Order>>::get<int>()` etiketini `Book<…>::get<…>()` olarak kısaltır. Ayrı uzmanlaşmaların süreleri ayrı kalır. Arama ve araç ipuçları tam adı kullanır. |
+| **Hide Lambda Functions** | Derleyicinin lambda olarak işaretlediği fonksiyonları gizler. |
+| **Show Hot Path Only** | Her seviyede görünür alt çağrılar arasından kapsayıcı süresi en yüksek olanı seçer. Grafik ve **Hot functions** aynı yolu gösterir. Süreleri ve ölçeği korur. |
 | **Find a function** (`/`) | İsimleri vurgular. **Regex** ile örneğin `parse\|render` arayabilirsin. **Match case** büyük ve küçük harfleri ayırır. |
 | **Matching stacks only** | Eşleşen çağrı yollarını, üst çağrıları ve alt çağrılarıyla birlikte tutar. Genişlikleri kalan süreye göre yeniden hesaplar. |
 | **Hide frames** | Virgülle ayrılmış metinleri içeren çerçeveleri gizler. Örneğin `std::` girildiğinde alt çağrılar görünür kalır. Gizlenen fonksiyonun kendi süresi başka fonksiyonlara eklenmez. |
