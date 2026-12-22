@@ -70,6 +70,20 @@ Mod A'da kodla da yazabilirsin: `lat::profile_save("profil.json");`
   Dağılım grafiği ya da istediğin yüzdelik buradan hesaplanabilir.
 - Tüm süreler ns ve saat vergisi düşülmüş; düşülen miktar `overhead_ns` alanında.
 
+### Mod B adreslerini fonksiyon adına çevirme
+
+`?? +0x...` veya `?? 0x...` görünen kayıtlar için profili üreten programın
+`-g` ile derlenmiş, sembolleri korunmuş kopyasını kullan.
+
+```sh
+python3 tools/resolve_symbols.py profil.json -e ./build/profile_demo_instr -o resolved.json
+python3 tools/plot_profile.py resolved.json -o report.html
+```
+
+Betik ELF için `llvm-addr2line` veya `addr2line`, macOS'ta Mach-O için `atos` kullanır.
+[Yükleme adresi ve çapraz derleyici ayarları](docs/integration.md#çevrimdışı-sembol-çözümleme)
+ile hedef cihazdan aldığın JSON'u geliştirme bilgisayarında işleyebilirsin.
+
 ## Toplu (batch) ölçüm
 
 Saat kabaysa (Apple Silicon: 1 tick = 41.7 ns) kısa işleri tek tek ölçmek anlamsızdır.

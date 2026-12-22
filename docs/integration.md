@@ -29,6 +29,7 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
     latTargets.cmake
   share/lat/tools/
     plot_profile.py
+    resolve_symbols.py
     html_report.py
     flamegraph.py
 ```
@@ -204,6 +205,53 @@ içerir. Flame Graph'ta gizlenen fonksiyonun kendi süresi en yakın görünür
 
 ---
 
+### Çevrimdışı sembol çözümleme
+
+Mod B'de çalışma sırasında adı bulunamayan fonksiyonları sonradan çözmek için
+`tools/resolve_symbols.py` kullan. Kurulu paket aynı dosyayı `${LAT_TOOLS_DIR}`
+içinde sunar. Programı `-g` ile veya CMake'de `RelWithDebInfo` ile derle.
+Ölçümü aldığın derlemenin sembolleri korunmuş kopyasını sakla. Yeniden derleme
+adresleri değiştirebilir.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build --target profile_demo_instr
+LAT_OUTPUT=profil.json ./build/profile_demo_instr
+python3 tools/resolve_symbols.py profil.json -e ./build/profile_demo_instr
+python3 tools/plot_profile.py profil.resolved.json -o report.html
+```
+
+Betik `entries[].name` içindeki ham adresleri toplu olarak çözer. Bulduğu fonksiyonun
+adını `name`, eski etiketi `raw_name`, varsa kaynak konumunu `source` alanına yazar.
+Ölçümleri ve çözülemeyen kayıtları korur. `-o` ile farklı bir çıktı adı seçebilirsin.
+Girdi dosyasının ve programın üzerine yazmayı reddeder.
+
+| Girdideki ad | Adresin anlamı | Ayar |
+|---|---|---|
+| `?? +0x1a40` | Modül başlangıcına göre ofset | ELF için bağlantı adresi otomatik bulunur. Gerekiyorsa `--image-base` ile belirt. |
+| `?? 0x80101a40` | Mutlak adres | Adresler yükleme sırasında değiştiyse `--load-base` ile ölçüm sırasındaki modül başlangıcını ver. |
+
+Örneğin VxWorks hedefinde modül `0x80100000` adresine yüklendiyse ve bağlantı
+adresi sıfırsa aşağıdaki komutu geliştirme bilgisayarında çalıştırabilirsin.
+
+```sh
+python3 tools/resolve_symbols.py target.json -e ./task.elf --tool llvm-addr2line \
+  --load-base 0x80100000 --image-base 0x0 -o target.resolved.json
+```
+
+`--tool` ile hedef işlemciyi destekleyen GNU veya LLVM aracının tam yolunu da
+verebilirsin. macOS'ta Mach-O için otomatik olarak `atos` seçilir.
+[Lark](https://lark-parser.readthedocs.io/en/stable/) kuruluysa adres etiketlerini
+ayrıştırır. Kurulu değilse Python'un yerleşik düzenli ifade desteği kullanılır.
+`--parser lark` veya `--parser regex` ile seçimi sabitleyebilirsin.
+
+**Sınır** — Mevcut JSON ham adresin hangi modüle ait olduğunu kaydetmez.
+Betik tüm adreslerin tek bir binary'ye ait olduğunu varsayar. Farklı modüllerin
+ofsetleri çakışabilir. Farklı bölümleri bağımsız yüklenen DKM dosyalarında da
+tek bir yükleme adresi yanlış eşleşmelere yol açabilir.
+
+---
+
 ## 5. VxWorks 7 Entegrasyon Notları (RTP & DKM)
 
 ### Salt Header-Only Kurulum (Önerilen Başlangıç)
@@ -222,7 +270,7 @@ cmake --install build-vx --prefix /path/to/vx-sysroot
   - DKM (`_WRS_KERNEL` + `<vxCpuLib.h>`) üzerinde `lat::current_cpu()` `vxCpuIndexGet()` döner.
 - **Mod B (`src/instrument.cpp`):**
   - DKM'de `<symLib.h>` + `<sysSymTbl.h>` algılanır ve `symFind(sysSymTbl, &desc)` ile sembol isimleri çözülür.
-  - Dinamik RTP'de `<dlfcn.h>` (`dladdr`), statik RTP / sembolsüz hedeflerde ham adres (`?? 0x...`) basılır (host makinede `addr2line` / `llvm-symbolizer` ile çözülebilir).
+  - Dinamik RTP'de `<dlfcn.h>` (`dladdr`), statik RTP / sembolsüz hedeflerde ham adres (`?? 0x...`) basılır ve [çevrimdışı çözülebilir](#çevrimdışı-sembol-çözümleme).
 - **Saat ve RTOS Notu:**
   - ARM64 RTP'de EL0 kullanıcı erişimi (`CNTKCTL_EL1`) kapalıysa `-DLAT_FORCE_CHRONO` ile `std::chrono::steady_clock` arka ucu zorlanabilir.
   - Yüksek öncelikli gerçek zamanlı task'larda `calibrate()` ve `run_at_rate()` içindeki busy-wait döngülerinin alt öncelikli sistem/watchdog task'larını aç bırakmaması için ölçümü uygun öncelikli bir test task'ında çalıştırın.
