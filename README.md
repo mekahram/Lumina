@@ -11,7 +11,7 @@ Header-only. Adım adım birlikte geliştiriyoruz.
 4. **İki ölçüm modu** — `LAT_SCOPE("isim")` (hassas, işaretlediğin yerler) ve `-finstrument-functions` (kodu değiştirmeden keşif haritası)  ✅
 5. **Benchmark runner** — warm-up, `do_not_optimize` / `clobber_memory`, CPU pinning, çekirdek değişimi kontrolü  ✅
 6. **Coordinated omission** — sabit hızlı (rate) yük üretip "olması gereken başlangıç"tan ölçmek  ✅
-7. Raporlama (tablo / CSV / JSON + grafik), örnekler, testler, CI (Linux x86 + macOS ARM)  ✅
+7. Raporlama (tablo / CSV / JSON + grafik), örnekler, testler, CI (Linux, macOS ve Windows x64 üzerinde CPU ve kapsam testleri)  ✅
 
 ## Hedef API (taslak)
 ```cpp
@@ -31,6 +31,38 @@ lat::Bench b;                                // kalibrasyon + vergi ölçümü
 b.run("map lookup", [&]{ lat::do_not_optimize(m.find(k)); });
 b.report();
 ```
+
+## Ölçümden önce CPU seçimi
+
+Tek iş parçacığında tekrarlanabilir bir ölçüm için izin verilen bir mantıksal CPU
+seçebilirsin. Varsayılan olarak işletim sistemi CPU'yu seçer.
+
+```cpp
+lat::BenchOptions options;
+options.pin_cpu = 2;
+lat::Bench bench(options);  // Sabitleme, ardından kalibrasyon ve saat maliyeti
+if (bench.pinned_cpu() != 2) return 1;
+bench.run("lookup", [&] { lookup(); });
+```
+
+CPU'yu `Bench` oluşturulmadan önce seç. Kurucuyu ve `run()` çağrısını aynı
+iş parçacığında çalıştır. Sabitleme başarısız olursa Lumina uyarı verir ve
+mevcut CPU ayarını korur. Örnekteki kontrol böyle bir ölçümü durdurur.
+
+Kodu değiştirmeden de seçim yapabilirsin.
+
+```sh
+LAT_PIN_CPU=2 ./build/bench_demo
+LAT_PIN_CPU=current ./build/profile_demo_instr
+```
+
+Windows PowerShell'de `$env:LAT_PIN_CPU = "2"` ayarıyla uygulamayı başlatabilir,
+ardından `Remove-Item Env:LAT_PIN_CPU` ile ayarı kaldırabilirsin.
+
+`LAT_PIN_CPU=2` ölçüm yapan tüm iş parçacıklarını aynı CPU'ya yönlendirir.
+`current` her iş parçacığını ilk ölçümde çalıştığı CPU'ya sabitlemeyi dener.
+İş parçacıklarına farklı CPU atamak için her çalışanın başında
+`lat::pin_to_cpu(id)` çağır. [Platform davranışı ve sınırlar](docs/architecture.md#cpu-sabitleme).
 
 ## İki ölçüm modu
 

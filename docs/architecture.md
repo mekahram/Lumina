@@ -24,7 +24,7 @@
 | `include/lat/histogram.hpp` | Sabit bellekli log-lineer histogram (`Histogram<S>`) | `S=7` → 7.424 kova ≈ 58 KB, max göreli hata ≤ %0.78 |
 | `include/lat/overhead.hpp` | Boş `start()->stop()` vergisi ölçümü ve güvenli alt-sınır çıkarma | `correct(v)` taşmasız (`uint64_t`) |
 | `include/lat/compiler.hpp` | `do_not_optimize` ve `clobber_memory` | Yalnızca derleyici engeli (0 ek CPU komutu) |
-| `include/lat/cpu.hpp` | Çekirdek sabitleme (`pin_to_cpu`), P-core QoS, `current_cpu` | Linux, macOS, VxWorks 7 SMP/DKM |
+| `include/lat/cpu.hpp` | Çekirdek sabitleme (`pin_to_cpu`), P-core QoS, `current_cpu` | Linux, Windows, macOS, VxWorks 7 SMP/DKM |
 | `include/lat/bench.hpp` | Benchmark runner: warm-up, migration kontrolü, otomatik/elle batch | Mili-tick (`kSubTicks=1000`) alt-tick hassasiyeti |
 | `include/lat/scope.hpp` | Mod A: `LAT_SCOPE` / `LAT_FUNCTION` RAII profilleme | `-DLAT_DISABLE` ile sıfır maliyet |
 | `include/lat/rate.hpp` | Coordinated Omission: `run_at_rate` (`service` vs `response`) | `record_corrected` ile geçmiş veri kurtarma |
@@ -86,10 +86,39 @@ istatistikler saat okuma maliyetini düzeltir. Alt çağrıların kanca maliyeti
 
 ## 5. Platform Destek Matrisi
 
-| Özellik | Linux (GCC / Clang) | macOS (Apple Clang) | VxWorks 7 (RTP / DKM) |
-|---|:---:|:---:|:---:|
-| Çekirdek `lat::lat` (header-only) | Tam | Tam | Tam (C++17) |
-| `pin_to_cpu` | `pthread_setaffinity_np` | Yok (`prefer_performance_cores` QoS) | SMP: `taskCpuAffinitySet` |
-| `current_cpu` | `rdtscp` aux / `sched_getcpu` | `-1` | DKM: `vxCpuIndexGet` |
-| Mod B sembol çözümü | `dladdr` + `cxa_demangle` | `dladdr` + `cxa_demangle` | DKM: `symFind(sysSymTbl)`, RTP: `dladdr` / ham adres |
-| `LAT_BUILD_INSTRUMENT=OFF` | Destekli | Destekli | Önerilen (salt header-only) |
+| Özellik | Linux (GCC / Clang) | Windows x64 (MSVC) | macOS (Apple Clang) | VxWorks 7 (RTP / DKM) |
+|---|---|---|---|---|
+| Çekirdek `lat::lat` (header-only) | C++17 | C++17 | C++17 | C++17 |
+| `pin_to_cpu` | `pthread_setaffinity_np` | `SetThreadGroupAffinity` | Desteklenmiyor, QoS ipucu var | SMP üzerinde `taskCpuAffinitySet` |
+| `current_cpu` | `rdtscp` aux / `sched_getcpu` | `GetCurrentProcessorNumberEx` | `-1` | SMP DKM'de `vxCpuIndexGet`, RTP'de `-1` |
+| Mod B sembol çözümü | `dladdr` + `cxa_demangle` | MSVC Mod B desteklenmiyor | `dladdr` + `cxa_demangle` | DKM'de `symFind`, RTP'de `dladdr` veya ham adres |
+| `LAT_BUILD_INSTRUMENT=OFF` | Destekli | Önerilen | Destekli | Önerilen |
+
+### CPU sabitleme
+
+`lat::pin_to_cpu(id)` yalnızca çağıran iş parçacığını veya task'ı seçilen
+mantıksal CPU'ya sabitler ve başarı durumunu döndürür. Sabitleme, tekrar
+değiştirilene veya iş parçacığı sonlanana kadar sürer. `Bench` nesnesinin
+yıkılması önceki CPU maskesini geri yüklemez. CPU üzerinde başka işler de çalışabilir.
+
+`LAT_PIN_CPU` ayarını programı başlatmadan önce ver. Lumina ayarı her iş parçacığı
+için bir kez okur. Değer boşsa CPU maskesi değişmez. Sayı verirsen o CPU'yu,
+`current` verirsen o anki CPU'yu kullanır. Başarılı bir `pin_to_cpu` çağrısı veya
+açıkça verilen `BenchOptions::pin_cpu` değeri ortam ayarından önceliklidir.
+Geçersiz veya desteklenmeyen bir istek uyarı üretir. Otomatik sabitleme
+başarısız olursa ölçüm mevcut CPU maskesiyle devam eder.
+
+- `Bench` kurucusunda seçim kalibrasyondan, saat maliyeti ölçümünden ve ısınmadan önce yapılır.
+- Mod A'da ilk `LAT_SCOPE` girişinde, Mod B'de ilk fonksiyon kancasında zaman damgasından önce yapılır.
+- `run_at_rate` ve parametresiz `TimeSeries::start()` başlangıç saatini okumadan önce ayarı uygular.
+- Saati kendin okuyorsan, `start(t0)` kullanıyorsan veya dönüştürücüyü önceden hazırlıyorsan
+  `lat::prepare_measurement_thread()` çağrısını `lat::calibrate()` öncesine koy.
+  Sonuç, Lumina'nın bu iş parçacığına uyguladığı CPU numarasıdır. Sabitleme yoksa `-1` döner.
+  O anki işlemciyi sorgulamak için `lat::current_cpu()` kullan.
+
+Linux'ta yeni iş parçacıkları üst iş parçacığının CPU maskesini devralabilir.
+Bu yüzden `current` farklı çalışanların farklı CPU'larda olmasını garantilemez.
+Konteynerlerde süreç için izin verilen CPU numaralarını kullan.
+Windows'ta kimlik `64 * işlemci_grubu + grup_içi_numara` olarak hesaplanır.
+Örneğin grup 1 içindeki CPU 2 için `66` verilir.
+VxWorks SMP'de `current_cpu()` kullanılamıyorsa doğrudan CPU numarasını seç.

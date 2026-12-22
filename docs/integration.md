@@ -267,7 +267,11 @@ cmake --install build-vx --prefix /path/to/vx-sysroot
 ### Platform Davranışı
 - **CPU Pinning (`cpu.hpp`):**
   - SMP VxWorks 7 (`_WRS_CONFIG_SMP` + `<cpuset.h>`) üzerinde `lat::pin_to_cpu(core)` otomatik olarak `taskCpuAffinitySet(taskIdSelf(), set)` çağırır.
-  - DKM (`_WRS_KERNEL` + `<vxCpuLib.h>`) üzerinde `lat::current_cpu()` `vxCpuIndexGet()` döner.
+  - SMP DKM (`_WRS_KERNEL` + `<vxCpuLib.h>`) üzerinde `lat::current_cpu()` `vxCpuIndexGet()` döner.
+  - RTP'de `LAT_PIN_CPU=current` yerine sayısal CPU kullan. Ortam değişkenlerinin
+    bulunmadığı hedeflerde task girişinde `if (!lat::pin_to_cpu(2)) return ERROR;`
+    gibi bir kontrolü kalibrasyondan önce yap. [CPU sabitleme](architecture.md#cpu-sabitleme)
+    ayarı task çalıştığı sürece geçerlidir.
 - **Mod B (`src/instrument.cpp`):**
   - DKM'de `<symLib.h>` + `<sysSymTbl.h>` algılanır ve `symFind(sysSymTbl, &desc)` ile sembol isimleri çözülür.
   - Dinamik RTP'de `<dlfcn.h>` (`dladdr`), statik RTP / sembolsüz hedeflerde ham adres (`?? 0x...`) basılır ve [çevrimdışı çözülebilir](#çevrimdışı-sembol-çözümleme).
