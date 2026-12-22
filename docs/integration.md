@@ -1,6 +1,6 @@
 # Kurulum ve Başka CMake Projelerine Entegrasyon
 
-`lat`, üç standart yöntemle harici CMake projelerine bağlanabilir ve tüm yöntemlerde aynı hedef isimlerini (`lat::lat`, `lat::instrument`) sunar.
+`lat`, üç standart yöntemle harici CMake projelerine bağlanabilir ve tüm yöntemlerde aynı hedef isimlerini (`lat::lat`, `lat::instrument`, `lat::trace`) sunar.
 
 ---
 
@@ -20,6 +20,7 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
 ```text
 <prefix>/
   include/lat/*.hpp
+  lib/liblat_trace.a               # LAT_BUILD_TRACE=ON ise
   lib/liblat_instrument.a          # LAT_BUILD_INSTRUMENT=ON ise
   lib/cmake/lat/
     latConfig.cmake
@@ -32,6 +33,11 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
     resolve_symbols.py
     html_report.py
     flamegraph.py
+    trace_report.py
+    trace.html
+    check_regression.py
+    sample_profile.py
+    serve_profile.py
 ```
 
 ### Harici Projede Kullanım
@@ -45,12 +51,19 @@ find_package(lat 0.1 CONFIG REQUIRED)
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE lat::lat)   # C++17 ve Threads otomatik eklenir
 
-# İsteğe bağlı: Mod B (-finstrument-functions + LAT_FLAMEGRAPH):
+# Klasik Mod B. LAT_DISABLE, kaynak dosyadaki elle işaretlemeleri kapatır.
 if(COMMAND lat_enable_instrumentation)
   add_executable(app_instr main.cpp)
   target_compile_definitions(app_instr PRIVATE LAT_DISABLE)
   target_link_libraries(app_instr PRIVATE lat::lat)
   lat_enable_instrumentation(app_instr)
+endif()
+
+# Oturumlu Mod B. session.cpp içinde profiler::start/stop/save çağrılarını kullan.
+if(COMMAND lat_enable_instrumentation AND TARGET lat::trace AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/session.cpp")
+  add_executable(app_session session.cpp)
+  lat_enable_instrumentation(app_session EXCLUDE_STDLIB ON)
+  target_link_libraries(app_session PRIVATE lat::trace)
 endif()
 ```
 
@@ -66,6 +79,11 @@ Mod B zorunluysa `find_package(lat 0.1 CONFIG REQUIRED COMPONENTS instrument)` k
 
 ---
 
+Oturumlu Mod B uygulamasında `find_package(lat CONFIG REQUIRED COMPONENTS instrument trace)`
+iki bileşenin de kurulu olmasını ister. [Çalışan örnek](../examples/mode_b/CMakeLists.txt)
+yalnızca iş yükünü derleyen statik hedefe kanca ekler. [README](../README.md#mod-b-ile-hızlı-başlangıç)
+raporların nasıl üretildiğini gösterir.
+
 ## 2. `FetchContent` ile (Kurulum Gerektirmez)
 
 ```cmake
@@ -73,13 +91,13 @@ include(FetchContent)
 FetchContent_Declare(
   lat
   GIT_REPOSITORY https://github.com/mekahram/Lumina.git
-  GIT_TAG main
+  GIT_TAG c4c17753cd684383d459ea95fbef357f9e17e4d4  # Oturum örneğini içeren sürüm
 )
 FetchContent_MakeAvailable(lat)
 
 target_link_libraries(app PRIVATE lat::lat)
 ```
-Alt proje olarak dahil edildiğinde `LAT_BUILD_EXAMPLES`, `LAT_BUILD_TESTS` ve `LAT_INSTALL` otomatik olarak `OFF` olur; projenin derlemesine yalnızca `lat::lat` (ve istenirse `lat::instrument`) eklenir.
+Alt proje olarak dahil edildiğinde `LAT_BUILD_EXAMPLES`, `LAT_BUILD_TESTS` ve `LAT_INSTALL` otomatik olarak `OFF` olur; projenin derlemesine yalnızca `lat::lat` (ve etkinse `lat::instrument` ile `lat::trace`) eklenir.
 
 ---
 
@@ -97,6 +115,8 @@ target_link_libraries(app PRIVATE lat::lat)
 | Seçenek | Varsayılan | Açıklama |
 |---|---|---|
 | `LAT_BUILD_INSTRUMENT` | `<dlfcn.h>` veya `<symLib.h>` varsa `ON`, yoksa `OFF` | Mod B (`lat::instrument`) statik kütüphanesini derle |
+| `LAT_BUILD_TRACE` | İlk yapılandırmada `LAT_BUILD_INSTRUMENT` değeri | Oturum kaydı ve metrikler için `lat::trace` hedefini derler |
+| `LAT_REALTIME_SAFE` | `OFF` | Oturum kaydını etkinleştirir, çalışanların kaydını zorunlu tutar ve klasik Mod B kancalarını oturum dışında devre dışı bırakır |
 | `LAT_INSTRUMENT_EXCLUDE_STDLIB` | Derleyici dosya dışlamayı destekliyorsa `ON`, aksi halde `OFF` | Standart kütüphanenin Mod B ölçüm maliyetini azalt ve rapordan gizle |
 | `LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS` | `ON` | Clang'da `EXCLUDE_STDLIB ON` seçilen hedefler için ara başlıklar üret |
 | `LAT_INSTRUMENT_EXCLUDE_FILES` | Boş | Derleyicinin dışlayacağı ek dosya yolu parçaları (CMake listesi) |
@@ -221,7 +241,9 @@ python3 tools/resolve_symbols.py profil.json -e ./build/profile_demo_instr
 python3 tools/plot_profile.py profil.resolved.json -o report.html
 ```
 
-Betik `entries[].name` içindeki ham adresleri toplu olarak çözer. Bulduğu fonksiyonun
+Betik klasik `entries[].name` alanlarını ve oturumlarda `threads[].entries[]`
+içindeki fonksiyon ve örnek adreslerini toplu olarak çözer. İkili oturum dosyasını
+önce `python3 tools/plot_profile.py session.lat --kind json -o session.json` ile dönüştür. Bulduğu fonksiyonun
 adını `name`, eski etiketi `raw_name`, varsa kaynak konumunu `source` alanına yazar.
 Ölçümleri ve çözülemeyen kayıtları korur. `-o` ile farklı bir çıktı adı seçebilirsin.
 Girdi dosyasının ve programın üzerine yazmayı reddeder.

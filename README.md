@@ -1,47 +1,176 @@
-# lat — öğrenme amaçlı C++17 latency ölçüm kütüphanesi
+# Lumina
 
 [![ci](https://github.com/mekahram/Lumina/actions/workflows/ci.yml/badge.svg)](https://github.com/mekahram/Lumina/actions/workflows/ci.yml)
 
-Temel API başlık tabanlıdır. Mod B ve oturum kaydı için isteğe bağlı derlenen hedefler vardır.
+Lumina, C++17 uygulamalarında fonksiyon sürelerini, gecikme dağılımlarını ve iş parçacıkları arasındaki beklemeleri ölçer. CMake paketinin adı `lat`. HTML raporları İngilizcedir ve çevrimdışı açılır.
 
-## Oturum kaydı ve analiz
+| Ne ölçmek istiyorsun? | CMake bağlantısı | Sonuç |
+|---|---|---|
+| Seçtiğim bloklar veya bir mikrobenchmark | `lat::lat` | Mod A, `LAT_SCOPE`, `lat::Bench`, histogram ve zaman serisi |
+| Kod değiştirmeden fonksiyonların maliyeti | `lat_enable_instrumentation(app)` | Klasik Mod B, kapanışta tablo ve isteğe bağlı JSON, CSV, folded |
+| Belirli bir zaman aralığındaki otomatik çağrılar | `lat_enable_instrumentation(app)` ve `lat::trace` | Oturumlu Mod B, zaman çizelgesi, çağrı ağacı, iş parçacığı ve CPU analizi |
+| Derleyici kancaları olmadan aynı oturum araçları | `lat::trace` | Elle işaretlenen kapsamlar ve metrikler, [trace_demo](examples/trace_demo.cpp) |
 
-[Oturum kılavuzu](docs/sessions.md) CMake entegrasyonunu, zaman çizelgesini, gecikme bütçelerini, çağrı ağaçlarını, donanım sayaçlarını, örneklemeyi ve CI kontrollerini anlatır. [İki iş parçacıklı örnek](examples/trace_demo.cpp) JSON ve ikili kayıt üretir.
+## Mod B ile hızlı başlangıç
+
+GCC veya Clang, CMake 3.16+ ve Python 3 ile depo kökünde çalıştır. Örnek Linux ve macOS üzerinde test edilir. Bu örneğin HTML, SVG ve Perfetto çıktıları için ek Python paketi gerekmez.
 
 ```sh
-cmake -S . -B build -DLAT_BUILD_TRACE=ON
-cmake --build build --target trace_demo
-./build/trace_demo
-python3 tools/plot_profile.py session.lat -o session.html
+cmake -S . -B build/mode-b-demo -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DLAT_BUILD_INSTRUMENT=ON -DLAT_BUILD_TRACE=ON
+cmake --build build/mode-b-demo --target mode_b_demo -j
+python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --runs 3
 ```
 
-## Yol haritası
-1. **Saat (clock)** — x86 `rdtsc`+`lfence`, ARM64 `cntvct_el0`+`isb`, `chrono` yedeği; TSC kalibrasyonu  ✅
-2. **Histogram** — sabit bellekli (HdrHistogram benzeri), sıcak yolda `new` yok; p50/p99/p99.9/p99.99/max  ✅
-3. **Overhead** — ölçüm maliyetini ölç ve raporla (istersen çıkar)  ✅
-4. **İki ölçüm modu** — `LAT_SCOPE("isim")` (hassas, işaretlediğin yerler) ve `-finstrument-functions` (kodu değiştirmeden keşif haritası)  ✅
-5. **Benchmark runner** — warm-up, `do_not_optimize` / `clobber_memory`, CPU pinning, çekirdek değişimi kontrolü  ✅
-6. **Coordinated omission** — sabit hızlı (rate) yük üretip "olması gereken başlangıç"tan ölçmek  ✅
-7. Raporlama (tablo / CSV / JSON + grafik), örnekler, testler, CI (Linux, macOS ve Windows x64 üzerinde CPU ve kapsam testleri)  ✅
+**`build/mode-b/index.html` dosyasını aç.** [Örnek uygulama](examples/mode_b) iki iş parçacığıyla aynı emir defterine 256 güncelleme uygular. `baseline` ve `candidate` aynı hesaplamayı yapar. İkinci koşuda `Primary` her 16. pakette kilit altındayken 2 ms bekler. Böylece tek bir beklemenin diğer iş parçacığının bütçesini nasıl etkilediğini izleyebilirsin.
 
-## Hedef API (taslak)
+1. **Inspect candidate** ile oturumu aç. **10 longest captured calls** bölümünde bir `feed::process_packet` çağrısını genişlet. `Update deadline → feed::publish → feed::flush_journal` yolundaki süreyi incele.
+2. `Secondary` iş parçacığını seç. **Lock contention** bölümünde `Order book` kilidinin bekleme süresini, **Session totals** bölümünde 500 µs bütçesini aşan çağrıları karşılaştır. Zamanlayıcıya bağlı olarak ihlal sayıları değişebilir.
+3. **Differential flame graph** üzerinde `Normalized share` ile süre payını, `Absolute time` ile toplam süreyi karşılaştır. Kırmızı artışı, mavi azalışı gösterir. Bir çerçeveye tıklayarak yakınlaş.
+4. Ana sayfadaki tablo, üç tekrarın her birinde hesaplanan p99 değerlerinin ortalamasını gösterir. Grafikler son kayıt çiftini gösterir. 128 paketlik kısa bir koşu, çok yüksek yüzdelikler için sınırlı veri sağlar.
+
+| `build/mode-b/` altındaki çıktı | İçerik |
+|---|---|
+| `index.html`, `baseline.html`, `candidate.html` | Karşılaştırma, zaman çizelgesi, en yavaş 10 kayıt, CPU değişimleri, jitter ve ölçüm kalitesi |
+| `comparison.html`, `flame.html`, `flame.svg`, `reverse.html` | Fark grafiği, filtrelenebilir flame graph, vektör çizimi ve ters çağrı ağacı |
+| `candidate.perfetto.json`, `baseline.perfetto.json` | Perfetto ile açılabilen Chrome trace olayları |
+| `run-1/`, `run-2/`, `run-3/` | Her çalıştırmanın ham JSON, ikili `.lat` ve sembol çözümlemesinden geçen `.resolved.json` dosyaları |
+| `regression.json` | Koşular arası standart sapma, yaklaşık %95 güven aralığı ve eşik sonucu |
+| `live.lat` | Son tamamlanan aday kaydının panel için atomik olarak yenilenen kopyası |
+
+[run.py](examples/mode_b/run.py) olmadan `./build/mode-b-demo/mode_b_demo` çalıştırırsan geçerli dizine birer `baseline.json`, `baseline.lat`, `candidate.json` ve `candidate.lat` yazılır. Dosyalar sonraki çalıştırmada yenilenir. Raporları ayrı tutmak için betiğe `--out başka-bir-dizin` ver.
+
+## Kendi uygulamanda Mod B
+
+### CMake bağlantısı
+
+```cmake
+find_package(lat CONFIG REQUIRED COMPONENTS instrument trace)
+
+add_executable(my_app main.cpp pipeline.cpp)
+lat_enable_instrumentation(my_app EXCLUDE_STDLIB ON)
+target_link_libraries(my_app PRIVATE lat::trace)
+```
+
+Kaynak ağacını kullanıyorsan `find_package` yerine `add_subdirectory(third_party/Lumina)` kullan. Derleyici kancaları yalnızca `lat_enable_instrumentation` uygulanan hedefte derlenen kodu izler. Önceden derlenmiş bir bağımlılığın içini izlemek için bağımlılığın kendi hedefine de kancaları ekle.
+
+[Örneğin CMake dosyası](examples/mode_b/CMakeLists.txt) iş yükünü ayrı bir statik kütüphanede tutar. `mode_b_pipeline` hedefi kancalarla derlenir ve `lat::trace` bağlantısını `PUBLIC` olarak uygulamaya iletir. [main.cpp](examples/mode_b/main.cpp) iş parçacıklarını ve kaydı yönetir. [pipeline.cpp](examples/mode_b/pipeline.cpp) otomatik ölçülen fonksiyonları içerir.
+
+### Kaydı yönetme
+
 ```cpp
 #include <lat/lat.hpp>
+using namespace std::chrono_literals;
 
-auto conv = lat::calibrate();
-lat::Histogram h;                          // sabit bellek
-for (...) {
-    auto t0 = lat::Clock::start();
-    work();
-    h.record(lat::Clock::stop() - t0);     // ham tick kaydı, ucuz
+void process_packet();  // Enstrümante edilen hedefte tanımlı.
+
+int main() {
+    lat::Config config;
+    config.memory_limit = 16 * 1024 * 1024;
+    if (!lat::initialize(config) || !lat::set_thread_name("MarketData")) return 1;
+    if (!lat::profiler::start()) return 1;
+
+    process_packet();        // Isınma
+    lat::profiler::reset();  // Isınma ölçümlerini temizle
+
+    for (int i = 0; i < 1000; ++i) {
+        LAT_SCOPE_BUDGET("Packet deadline", 500us);
+        process_packet();
+    }
+
+    lat::profiler::stop();
+    return !lat::profiler::save("session.lat");
 }
-lat::report(h, conv);                      // p50 p99 p99.9 p99.99 max (ns)
-
-// ya da hepsini yapan runner:
-lat::Bench b;                                // kalibrasyon + vergi ölçümü
-b.run("map lookup", [&]{ lat::do_not_optimize(m.find(k)); });
-b.report();
 ```
+
+```sh
+python3 tools/plot_profile.py session.lat -o session.html
+python3 tools/plot_profile.py session.lat --kind perfetto -o perfetto.json
+python3 tools/plot_profile.py session.lat --kind folded --thread MarketData -o market.folded
+python3 tools/plot_profile.py market.folded -o market.html
+```
+
+**Otomatik ölçüm** derleyicinin kanca eklediği fonksiyonları, çağrı sırasını, giriş ve çıkış CPU'sunu, süreleri ve histogramları kapsar. Her fonksiyona `LAT_SCOPE` eklemek gerekmez. İç içe çağrılarda üst çağrının kapsayıcı süresi alt çağrıları içerir. Örneğin 100 µs süren bir fonksiyon 60 µs süren tek alt fonksiyon çağırıyorsa kendi süresi 40 µs olur. Flame graph bu süreleri birer kez toplar. [Hesaplama ayrıntıları](docs/architecture.md#iç-içe-çağrılar).
+
+**Uygulamanın sağladığı bilgiler** aşağıdaki API'lerle eklenir.
+
+| Bilgi | Kullanım |
+|---|---|
+| İş parçacığı adı ve CPU seçimi | Her çalışanda `lat::set_thread_name("Primary")`, isteğe bağlı `LAT_PIN_CPU` veya `lat::pin_to_cpu(id)` |
+| İş kuralına ait süre sınırı | `LAT_SCOPE_BUDGET("Update deadline", 500us)` ayrı bir kapsam açar. `LAT_DISABLE` bu makroyu da kapatır. |
+| Periyodik işin zamanlama sapması | `lat::PeriodicMonitor period("Packet interval", 1ms)` oluştur ve her turda `period.tick()` çağır. İlk tik başlangıçtır. |
+| Kilit beklemesi ve bellek hareketi | `lat::ProfiledMutex` kullanan kilitler ve `lat::TrackedAllocator<T>` kullanan kapsayıcılar izlenir. |
+| Önbellek satırları | `lat::CachePadded<T>` ve `lat::shares_cache_line` ile çalışanların yazdığı alanları ayır ve kontrol et. |
+| Donanım sayaçları | `lat::HardwareCounter` ile aynı iş parçacığında `start()` ve `stop()` çağır. Geçerli sonucu `value.record("Cycles")` ile açık oturuma ekle. |
+
+### Oturum kuralları ve gerçek zamanlı kullanım
+
+- `pause()` ile kaydı duraklat, `resume()` ile sürdür. Sınırı geçen açık çağrılar tamamlanmış ölçümlere girmez. `stop()` oturumu kapatır. Yeni `start()` eski veriyi temizlediği için önce `save()` çağır.
+- Kontrolü tek bir iş parçacığından yürüt. `initialize()`, `start()`, `reset()` ve `save()` sırasında diğer çalışanların kayıt alanlarına erişmediğinden emin ol. Örnekte her oturum için yeni çalışanlar açıldığı için önceki oturum kapatıldıktan sonra yeniden `initialize()` çağrılır.
+- `-DLAT_REALTIME_SAFE=ON` seçildiğinde kayıt dizileri önceden ayrılır, klasik Mod B kapanış raporu kapanır ve çalışanların önceden kaydedilmesi gerekir. Örnek uygulama kilit, bekleme ve bellek tahsisini bilerek gösterir. Gerçek zaman garantisi uygulamanın ve hedef donanımın ayrıca doğrulanmasını gerektirir.
+- Olay tamponu dolduğunda mevcut histogramlar güncellenebilir. **10 longest captured calls** yalnızca saklanan olayları sıralar. `dropped`, `overflow`, `incomplete` ve `rejected` alanlarını kontrol et. [Bellek sınırları ve oturum biçimi](docs/sessions.md).
+
+### Filtreler ve semboller
+
+```cmake
+# Yukarıdaki lat_enable_instrumentation çağrısının filtreli hali
+lat_enable_instrumentation(my_app
+  EXCLUDE_STDLIB ON
+  INCLUDE_NAMESPACES feed
+  EXCLUDE_NAMESPACES feed::detail
+)
+```
+
+Ad alanlarını kendi koduna göre değiştir. GCC desteklediğinde `EXCLUDE_FILES` ile kaynak yolu parçalarını derleme sırasında dışlayabilir. Clang için standart başlık sarmalayıcıları ve rapor filtreleri kullanılır. Ad alanı filtreleri dışa aktarma sırasında çalışır. Özellikle ham adresleri sonradan çözeceksen `INCLUDE_NAMESPACES` kullanma, adı bilinmeyen fonksiyonlar kayıttan çıkarılabilir. [Filtrelerin ayrıntıları](docs/integration.md#mod-b-filtreleri).
+
+```sh
+python3 tools/plot_profile.py session.lat --kind json -o session.json
+python3 tools/resolve_symbols.py session.json -e ./my_app -o resolved.json
+python3 tools/plot_profile.py resolved.json -o resolved.html
+```
+
+`?? +0x...` ve `?? 0x...` etiketleri için ölçümü üreten `-g` veya `RelWithDebInfo` derlemesinin sembolleri korunmuş kopyasını kullan. Betik ELF için `llvm-addr2line` veya `addr2line`, macOS'ta Mach-O için `atos` kullanır. [Çapraz derleme ve yükleme adresi](docs/integration.md#çevrimdışı-sembol-çözümleme).
+
+## Canlı panel, örnekleme ve CI
+
+```sh
+python3 tools/serve_profile.py build/mode-b/live.lat
+```
+
+[Paneli aç](http://127.0.0.1:8765/) ve ayrı bir terminalde `run.py` komutunu yeniden çalıştır. Sunucu tamamlanan kayıtları üç saniyede bir kontrol eder. Uzak makineye bağlanmak için `ssh -N -L 8765:127.0.0.1:8765 user@host` kullan.
+
+- **Linux** üzerinde `--perf --hz 997` ile ayrı bir örnekleme koşusu ekleyebilirsin. `perf` kurulu olmalı ve sistem bu ölçüme izin vermeli. Örnek, `Primary` üzerinde çevrim, komut, önbellek kaçırma ve yanlış dal tahmini sayaçlarını dener. Erişilemeyen sayaçlar `unavailable` görünür.
+- **macOS** üzerinde Clang ile Mod B kullanılabilir. Örnekte yerleşik donanım sayaçları ve CPU kimliği mevcut değildir.
+- **Windows MSVC** üzerinde `-DLAT_BUILD_INSTRUMENT=OFF -DLAT_BUILD_TRACE=ON` ile `trace_demo` kullan. MSVC bu Mod B kancalarını desteklemez. İş parçacığı çevrim sayacı ve WPR ile örnekleme kullanılabilir.
+- **VxWorks** üzerinde derleyici ve BSP desteğine göre kancaları, kartın sayaç okuyucusunu ve `lat::SampleBuffer` ile adres kaydını bağla. Örnekleyiciyi ve kesme kaynağını hedefe göre yapılandır. [WPR, Linux perf ve kart örnekleri](docs/sessions.md#örnekleme).
+
+```sh
+# İsteğe bağlı Linux örneklemesi
+python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --perf --hz 997
+
+# Kayıtlı yığınları rapora eklemek için örnekleme frekansını kaynağa göre ayarla
+python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --samples stacks.csv --hz 1000
+
+# CI denemesi. Yapay gecikme nedeniyle çıkış kodu 1 beklenir.
+python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --gate
+```
+
+CSV'de `Stack` sütunu kökten yaprağa noktalı virgülle ayrılmış adları içerir. `Count` ve `CPU` isteğe bağlıdır. Adresler için `--sample-binary app.elf` ekle. Örneklenen süreler tahminidir. `--gate` ile fonksiyonlar, kapsamlar, kilitler ve periyot sapmaları için ortalama p99 referansın %105'i artı 1 µs sınırını aşarsa işlem başarısız olur. Kendi verilerin için [check_regression.py](tools/check_regression.py) kullan.
+
+## Klasik Mod A ve Mod B
+
+`lat::lat` ile `LAT_FUNCTION()` veya `LAT_SCOPE("risk")` eklediğin yerleri ölçebilir, `lat::profile_report()` ve `lat::profile_save("profile.json")` ile sonuç alabilirsin. Klasik Mod B için hedefe `lat_enable_instrumentation(my_app EXCLUDE_STDLIB ON)` ekle. `initialize()` veya `profiler::start()` çağırmadan uygulamanı çalıştır. Kapanışta tablo standart hata akışına yazılır.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j
+LAT_OUTPUT=scope.json,scope.csv ./build/profile_demo_scope
+LAT_OUTPUT=profile.json LAT_FLAMEGRAPH=stacks.folded ./build/profile_demo_instr
+python3 tools/plot_profile.py profile.json -o profile.html
+python3 tools/plot_profile.py stacks.folded -o flame.html
+```
+
+Klasik JSON özet ve histogram kovalarını, CSV ölçüm başına bir satır içerir. Klasik rapor saat okuma maliyetini düzeltir. Oturum ölçümleri bu maliyeti içerir. **Oturum moduna geçtiğinde `LAT_OUTPUT` ve `LAT_FLAMEGRAPH` yerine `lat::profiler::save()` ve `plot_profile.py` kullan.**
 
 ## Ölçümden önce CPU seçimi
 
@@ -75,184 +204,72 @@ ardından `Remove-Item Env:LAT_PIN_CPU` ile ayarı kaldırabilirsin.
 İş parçacıklarına farklı CPU atamak için her çalışanın başında
 `lat::pin_to_cpu(id)` çağır. [Platform davranışı ve sınırlar](docs/architecture.md#cpu-sabitleme).
 
-## İki ölçüm modu
+## Mikrobenchmark ve zaman serisi
 
-**Mod A — hassas, işaretlediğin yerler**
-```cpp
-#include <lat/lat.hpp>
-void on_message(...) {
-    LAT_FUNCTION();                 // tüm fonksiyon
-    { LAT_SCOPE("risk"); ... }      // sadece bu blok
-}
-int main() { ...; lat::profile_report(); }
-```
-`-DLAT_DISABLE` ile tüm makrolar boşalır (sıfır maliyet).
+| Araç | Örnek | Kullanım |
+|---|---|---|
+| Saat kalibrasyonu ve okuma maliyeti | [clock_demo](examples/clock_demo.cpp), [overhead_demo](examples/overhead_demo.cpp) | `lat::calibrate()` ve `lat::measure_overhead()` ile saat çözünürlüğünü ve ölçüm maliyetini incele. |
+| Histogram | [histogram_demo](examples/histogram_demo.cpp) | `lat::Histogram<>` ile sabit bellekte dağılım ve yüzdelikler hesapla. |
+| Benchmark | [bench_demo](examples/bench_demo.cpp) | `lat::Bench` ile ısınma, iterasyon, CPU sabitleme ve çekirdek değiştiren örnekleri yönet. |
+| Toplu ölçüm | [batch_demo](examples/batch_demo.cpp) | `batch = 1` tek çağrı, `0` otomatik, daha büyük değerler sabit grup boyutudur. Gruplama kısa işleri ölçmeyi kolaylaştırır, kuyruk gecikmelerini ortalamaya katabilir. |
+| Sabit hızda trafik | [co_demo](examples/co_demo.cpp) | `lat::run_at_rate` ile hizmet süresini planlanan başlangıçtan itibaren yanıt süresiyle karşılaştır. `record_corrected` ile bilinen aralığa göre histogramı düzeltebilirsin. |
+| Zaman serisi | [timeseries_demo](examples/timeseries_demo.cpp) | `lat::TimeSeries<>` ve `lat::report_timeseries` ile gecikmedeki sıçramaları zaman dilimlerine ayır. |
 
-**Mod B — kodu değiştirmeden keşif haritası**
-```cmake
-lat_enable_instrumentation(benim_programim)   # -finstrument-functions + kancalar
-```
-Rapor program bitince stderr'e yazılır. Tablodaki süreler alt çağrıları içerir.
-Flame Graph ise her çağrının [kendi süresini](docs/architecture.md#iç-içe-çağrılar) kullanır.
-Standart kütüphaneyi gizlemek ve ölçüm maliyetini azaltmak için yukarıdaki çağrıya
-`EXCLUDE_STDLIB ON` ekleyebilirsin. GCC dosya filtresi kullanır. Clang destekliyorsa
-CMake standart C++ başlıklarını otomatik olarak sarar.
-[Mod B filtreleri](docs/integration.md#mod-b-filtreleri) kurulu pakette ve alt projelerde kullanılabilir.
+<details>
+<summary>Coordinated omission ve ısı haritası örnekleri</summary>
 
-## Sonuçları dosyaya aktarma (CSV / JSON)
+![Planlanan ve gerçek başlangıca göre gecikme](docs/coordinated_omission.png)
 
-```sh
-LAT_OUTPUT=profil.json,profil.csv ./build/profile_demo_scope   # Mod A
-LAT_OUTPUT=profil.json            ./build/profile_demo_instr   # Mod B
-```
-Mod A'da kodla da yazabilirsin: `lat::profile_save("profil.json");`
+![Zaman serisi ve gecikme ısı haritası](docs/timeseries_heatmap.png)
 
-- **CSV**: her ölçüm noktası için bir satır (`name,calls,total_ns,mean_ns,min_ns,p50_ns,...,max_ns`).
-  İlk satır `#` ile başlayan üst bilgi: `pandas.read_csv(f, comment='#')`.
-- **JSON**: aynı özet + `buckets`: boş olmayan histogram kovaları `[üst sınır ns, adet]`.
-  Dağılım grafiği ya da istediğin yüzdelik buradan hesaplanabilir.
-- Tüm süreler ns ve saat vergisi düşülmüş; düşülen miktar `overhead_ns` alanında.
-
-### Mod B adreslerini fonksiyon adına çevirme
-
-`?? +0x...` veya `?? 0x...` görünen kayıtlar için profili üreten programın
-`-g` ile derlenmiş, sembolleri korunmuş kopyasını kullan.
-
-```sh
-python3 tools/resolve_symbols.py profil.json -e ./build/profile_demo_instr -o resolved.json
-python3 tools/plot_profile.py resolved.json -o report.html
-```
-
-Betik ELF için `llvm-addr2line` veya `addr2line`, macOS'ta Mach-O için `atos` kullanır.
-[Yükleme adresi ve çapraz derleyici ayarları](docs/integration.md#çevrimdışı-sembol-çözümleme)
-ile hedef cihazdan aldığın JSON'u geliştirme bilgisayarında işleyebilirsin.
-
-## Toplu (batch) ölçüm
-
-Saat kabaysa (Apple Silicon: 1 tick = 41.7 ns) kısa işleri tek tek ölçmek anlamsızdır.
-```cpp
-b.options().batch = 0;     // otomatik: örnek başına >= 100 tick olacak kadar çağrı
-b.options().batch = 64;    // ya da elle
-```
-İki bedeli var: (1) kuyruk ortalamaya karışır (p99.99 gizlenir), (2) ardışık çağrılar
-bağımsızsa CPU onları üst üste çalıştırır ve **latency yerine throughput** ölçülür.
-Bu yüzden varsayılan `batch = 1`. Bkz. `examples/batch_demo.cpp`.
-
-## Coordinated omission
-
-```cpp
-auto r = lat::run_at_rate("feed", 100000 /*istek/s*/, 1000000, [&]{ on_message(); }, conv, ov);
-lat::report_rate(r, conv);   // service (naive) ve response (planlanandan) yan yana
-```
-Eski veriyi kurtarmak için: `hist.record_corrected(sure, beklenen_aralik)`.
-
-![coordinated omission](docs/coordinated_omission.png)
-
-Aynı iş, aynı takılmalar: mavi (naive) p99'da 150 ns diyor, turuncu (doğru) 1 ms'ye yakın.
-
-## Zaman Serisi & 2D Gecikme Isı Haritası (Heatmap)
-
-Tek bir histogram sıçramanın *ne zaman* olduğunu gizler. `lat::TimeSeries` zamanı
-sabit bellekli dilimlere böler (sıcak yolda `new` yok):
-```cpp
-lat::TimeSeries<> ts("piyasa_akis", conv, 25.0 /*ms/dilim*/, 120 /*max dilim*/, ov);
-ts.start();
-for (...) {
-    auto t0 = lat::Clock::start();
-    work();
-    auto t1 = lat::Clock::stop();
-    ts.record(t1, t1 - t0);
-}
-lat::report_timeseries(ts);   // LAT_OUTPUT=ts.json varsa JSON yazar
-```
-
-![zaman serisi ve heatmap](docs/timeseries_heatmap.png)
-
-## Grafik, Etkileşimli HTML Rapor ve Flame Graph
+</details>
 
 ```sh
 LAT_OUTPUT=co.json ./build/co_demo
-
-# Tek-dosya etkileşimli HTML dashboard (matplotlib GEREKTİRMEZ, çevrimdışı açılır):
-python3 tools/plot_profile.py co.json -o rapor.html
-python3 tools/plot_profile.py v0.json v1.json -o kiyas.html   # otomatik Speedup sekmesi
-
-# Zaman Serisi + 2D Heatmap:
 LAT_OUTPUT=ts.json ./build/timeseries_demo
-python3 tools/plot_profile.py ts.json -o ts.html                        # etkileşimli TimeSeries + Heatmap
-python3 tools/plot_profile.py ts.json --kind timeseries -o ts.png       # PNG (matplotlib)
-python3 tools/plot_profile.py ts.json --kind heatmap -o heat.png        # sadece 2D Heatmap
+python3 tools/plot_profile.py co.json -o summary.html
+python3 tools/plot_profile.py ts.json -o timeseries.html
 
-# Mod B Flame Graph (namespace filtreleri, kısa template adları, en sıcak çağrı yolu):
-LAT_FLAMEGRAPH=stacks.folded ./build/profile_demo_instr
-python3 tools/plot_profile.py stacks.folded -o flame.html               # etkileşimli HTML Flame Graph
-python3 tools/plot_profile.py stacks.folded -o flame.svg                # saf vektör SVG Flame Graph
-
-# PNG / SVG / PDF grafikleri (pip install matplotlib veya: uv run --with matplotlib ...):
-python3 tools/plot_profile.py co.json -o co.png                         # yüzdelik eğrisi (varsayılan)
-python3 tools/plot_profile.py co.json --kind hist -o hist.png           # PDF dağılım histogramı (bimodal tepeler)
-python3 tools/plot_profile.py co.json --kind summary -o summary.png     # min/p50/p90/p99/p99.9 aralıkları
-python3 tools/plot_profile.py co.json --kind breakdown -o break.png     # darboğaz Pareto + çağrı/p99 haritası
-python3 tools/plot_profile.py v0.json v1.json --kind diff -o diff.png   # sürüm hızlanma / regresyon
-python3 tools/plot_profile.py v0.json v1.json --kind all -o pano.png    # 4 panelli özet pano
+# Matplotlib gerektiren statik grafikler
+python3 tools/plot_profile.py co.json --kind all -o summary.png
+python3 tools/plot_profile.py ts.json --kind heatmap -o heatmap.png
+python3 tools/plot_profile.py v0.json v1.json --kind diff -o difference.svg
 ```
 
-## Derleme
+`plot_profile.py --help` tüm çıktı türlerini listeler. [Görselleştirme rehberi](docs/visualization.md) klasik histogram, yüzdelik, darboğaz ve karşılaştırma grafiklerini açıklar.
+
+## Kurulum ve doğrulama
+
 ```sh
-cmake -S . -B build && cmake --build build -j
-./build/clock_demo
-./build/profile_demo_scope      # Mod A
-./build/profile_demo_instr      # Mod B
-cd build && ctest --output-on-failure
+cmake -S . -B build/package-source -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DLAT_BUILD_INSTRUMENT=ON -DLAT_BUILD_TRACE=ON \
+  -DLAT_BUILD_EXAMPLES=OFF -DLAT_BUILD_TESTS=OFF
+cmake --build build/package-source -j
+cmake --install build/package-source --prefix "$PWD/build/lat-package"
+
+# Örneği bağımsız bir tüketici olarak derle
+cmake -S examples/mode_b -B build/installed-demo -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$PWD/build/lat-package"
+cmake --build build/installed-demo -j
+python3 examples/mode_b/run.py --app build/installed-demo/mode_b_demo --out build/installed-reports
 ```
 
-## Kurulum ve Başka Bir CMake Projesinde Kullanım
+Kurulum `include/lat` başlıklarını, seçilen statik kütüphaneleri, CMake paketini ve `share/lat/tools` altındaki Python araçları ile HTML şablonunu içerir. Yalnızca başlıkları kullanmak için `LAT_BUILD_INSTRUMENT` ve `LAT_BUILD_TRACE` seçeneklerini kapat. `LAT_REALTIME_SAFE=ON` oturum hedefini etkinleştirir.
 
-### 1) Kurulum (`cmake --install`)
 ```sh
-cmake -S . -B build-install -DLAT_BUILD_EXAMPLES=OFF -DLAT_BUILD_TESTS=OFF
-cmake --build build-install -j
-cmake --install build-install --prefix ~/.local    # ya da sistem geneli: sudo cmake --install build-install
-```
-Kurulanlar: `include/lat/*.hpp`, `lib/liblat_instrument.a`, `lib/cmake/lat/latConfig.cmake` ve `share/lat/tools/*.py`.
+# Hızlı başlangıçta oluşturulan dizinde tüm testler
+cmake --build build/mode-b-demo -j
+(cd build/mode-b-demo && ctest --output-on-failure)
 
-### 2) Başka bir CMake projesinden `find_package` ile bağlama
-```cmake
-cmake_minimum_required(VERSION 3.16)
-project(benim_projem CXX)
-
-find_package(lat CONFIG REQUIRED)
-
-add_executable(uygulamam main.cpp)
-target_link_libraries(uygulamam PRIVATE lat::lat)       # C++17 ve Threads otomatik gelir
-
-# İsteğe bağlı: Mod B (-finstrument-functions) için tek satır
-lat_enable_instrumentation(uygulamam)
-```
-Özel prefix'e kurduysan yapılandırırken `CMAKE_PREFIX_PATH` ver:
-```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH=~/.local
+# Yeni örneği depo kökündeki .clang-format ayarlarıyla doğrula
+clang-format --dry-run --Werror examples/mode_b/*.cpp examples/mode_b/*.hpp
 ```
 
-### 3) Alternatif: `FetchContent` (kurulum yapmadan)
-```cmake
-include(FetchContent)
-FetchContent_Declare(lat GIT_REPOSITORY https://github.com/mekahram/Lumina.git GIT_TAG main)
-FetchContent_MakeAvailable(lat)
-target_link_libraries(uygulamam PRIVATE lat::lat)
-```
+macOS üzerinde `clang-format` komutu PATH içinde bulunmuyorsa `xcrun clang-format` kullan. Dosyaları biçimlendirmek için `--dry-run --Werror` yerine `-i` ver. Yapılandırma C++17, dört boşluk ve 100 sütun kullanır.
 
-### 4) Salt Header-Only / VxWorks Kurulumu
-`<dlfcn.h>` ve `<symLib.h>` bulunmayan ortamlarda `LAT_BUILD_INSTRUMENT` otomatik `OFF` olur;
-isteğe bağlı olarak elle de kapatılabilir (yalnızca `lat::lat` kurulur):
-```sh
-cmake -S . -B build-vx -DLAT_BUILD_INSTRUMENT=OFF -DLAT_BUILD_EXAMPLES=OFF -DLAT_BUILD_TESTS=OFF
-cmake --install build-vx --prefix /hedef/prefix
-```
-VxWorks 7 üzerinde `cpu.hpp` SMP çekirdek sabitleme (`taskCpuAffinitySet` / `vxCpuIndexGet`),
-Mod B ise DKM için `<symLib.h>` (`symFind`) ve sembolsüz hedefler için ham adres yedeği içerir.
+## Ayrıntılı kılavuzlar
 
-## Dokümantasyon
-- [Mimari ve Tasarım İlkeleri](docs/architecture.md) — saat arka uçları, histogram matematiği, Mod A vs Mod B, platform matrisi
-- [Görselleştirme ve Grafik Okuma Rehberi](docs/visualization.md) — HTML rapor, 6 PNG grafik türü, 2D Heatmap ve Mod B Flame Graph
-- [Kurulum ve Entegrasyon Rehberi](docs/integration.md) — `cmake --install`, `find_package`, `FetchContent` ve VxWorks 7 notları
+- [Oturumlar ve analiz](docs/sessions.md) gerçek zamanlı kayıt sınırlarını, veri biçimini, istatistikleri ve platform sayaçlarını açıklar.
+- [Kurulum ve entegrasyon](docs/integration.md) `find_package`, `FetchContent`, `add_subdirectory`, Mod B filtreleri ve VxWorks ayarlarını içerir.
+- [Mimari](docs/architecture.md) saatleri, histogramları ve iç içe çağrıların ölçümünü açıklar.
+- [Görselleştirme](docs/visualization.md) klasik raporları ve grafik seçeneklerini gösterir.

@@ -11,6 +11,10 @@ python3 tools/plot_profile.py session.lat -o session.html
 
 Visual Studio ile çalıştırılacak dosya genellikle `build/Release/trace_demo.exe` konumundadır. Kayıtlar çalışma dizinine yazılır. HTML raporu çevrimdışı açılır.
 
+Otomatik fonksiyon kancalarıyla aynı araçları denemek için
+[Mod B hızlı başlangıcını](../README.md#mod-b-ile-hızlı-başlangıç) ve
+[örnek iş yükünü](../examples/mode_b/pipeline.cpp) incele.
+
 ## Projene bağla
 
 ```cmake
