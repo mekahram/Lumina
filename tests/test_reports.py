@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import trace_report as report
 import resolve_symbols
+import check_regression as checks
 
 
 def fixture():
@@ -24,6 +25,21 @@ def fixture():
 
 
 class Reports(unittest.TestCase):
+    def test_regression(self):
+        self.assertAlmostEqual(checks.stats([1, 2, 3])["stddev_ns"], 1)
+        self.assertIsNone(checks.stats([1])["ci95_ns"])
+        self.assertLess(checks.stats([1, 2, 3])["ci95_ns"][0], 2)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "report.json"
+            f.write_text(json.dumps(fixture()))
+            base = checks.series([f, f], "p99", True)
+            self.assertTrue(checks.compare(base, {}, 0, 0)[0]["failed"])
+            self.assertFalse(checks.compare(base, base, 0, 0)[0]["failed"])
+            classic = {"mode": "bench", "entries": [dict(name="bench", calls=2, percentiles_ns={"99": 6})]}
+            f.write_text(json.dumps(classic))
+            other = checks.series([f], "p99", False)
+            self.assertTrue(checks.compare({"bench": checks.stats([5])}, other, 10, 0)[0]["failed"])
+
     def test_trace(self):
         data = fixture()
         self.assertEqual(report.index(data)[1:], ([-1, 0, 0], [25, 20, 5]))

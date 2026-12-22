@@ -102,6 +102,7 @@ if(LAT_INSTALL)
     tools/html_report.py
     tools/flamegraph.py
     tools/trace_report.py
+    tools/check_regression.py
     tools/trace.html
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
   )
