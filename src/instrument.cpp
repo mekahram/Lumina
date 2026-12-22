@@ -18,6 +18,9 @@
 //   - sadece adres verir; isim için dladdr + demangle kullanıyoruz.
 
 #include <lat/clock.hpp>
+#ifdef LAT_HAS_TRACE
+#include <lat/trace.hpp>
+#endif
 #include <lat/cpu.hpp>
 #include <lat/histogram.hpp>
 #include <lat/overhead.hpp>
@@ -267,6 +270,17 @@ LAT_NO_INSTR std::string symbol_name(void* fn) {
 #endif
 }
 
+LAT_NO_INSTR std::string filtered_name(void* fn) {
+    auto& g = global();
+    auto name = sanitize_frame(symbol_name(fn));
+    if (!g.includes.empty() || !g.excludes.empty()) {
+        auto qualified = qualified_name(name);
+        if ((!g.includes.empty() && !matches_namespace(qualified, g.includes)) ||
+            matches_namespace(qualified, g.excludes)) return {};
+    }
+    return name;
+}
+
 char g_dummy_fn;  // kanca vergisini ölçmek için sahte "fonksiyon adresi"
 
 }  // namespace
@@ -280,6 +294,9 @@ extern "C" {
 LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
+#ifdef LAT_HAS_TRACE
+    if (lat::profiler::detail::hook(fn, true, filtered_name)) { t_busy = false; return; }
+#endif
     ThreadState* s = state();
     int d = s->depth++;
     if (d < kMaxDepth) {
@@ -296,6 +313,9 @@ LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
 LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
+#ifdef LAT_HAS_TRACE
+    if (lat::profiler::detail::hook(fn, false, filtered_name)) { t_busy = false; return; }
+#endif
     lat::ticks_t t1 = lat::Clock::stop();      // saat EN ÖNCE okunur
     ThreadState* s = state();
     if (s->depth > 0) {
@@ -342,6 +362,9 @@ LAT_NO_INSTR void configure_report_filters(bool hide_stdlib, const char* include
 }  // namespace detail
 
 LAT_NO_INSTR void instrument_report(std::FILE* out) {
+#ifdef LAT_HAS_TRACE
+    if (profiler::detail::managed()) return;
+#endif
     if (g_reported.exchange(true, std::memory_order_acq_rel)) return;
     Global& g = global();
 
@@ -396,14 +419,7 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     auto resolve = [&](void* fn) -> const std::string& {
         auto it = sym_cache.find(fn);
         if (it == sym_cache.end()) {
-            auto name = sanitize_frame(symbol_name(fn));
-            if (!g.includes.empty() || !g.excludes.empty()) {
-                auto qualified = qualified_name(name);
-                if ((!g.includes.empty() && !matches_namespace(qualified, g.includes)) ||
-                    matches_namespace(qualified, g.excludes))
-                    name.clear();
-            }
-            it = sym_cache.emplace(fn, std::move(name)).first;
+            it = sym_cache.emplace(fn, filtered_name(fn)).first;
         }
         return it->second;
     };

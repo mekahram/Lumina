@@ -8,6 +8,7 @@
 // Not: profile_report() gibi, çalışan thread'ler join edildikten sonra çağrılmalı.
 #pragma once
 #include <cstdio>
+#include "trace.hpp"
 namespace lat {
 void instrument_report(std::FILE* out = stderr);
 }

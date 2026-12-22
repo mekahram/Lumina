@@ -32,6 +32,7 @@
 #include <vector>
 #include "clock.hpp"
 #include "cpu.hpp"
+#include "trace.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
 #include "profile_report.hpp"
@@ -185,6 +186,9 @@ inline void profile_reset() { detail::ScopeRegistry::get().reset(); }
 #if defined(LAT_DISABLE)
   #define LAT_SCOPE(name) ((void)0)
   #define LAT_FUNCTION() ((void)0)
+#elif defined(LAT_TRACE_SCOPES)
+  #define LAT_SCOPE(name) LAT_TRACE_SCOPE(name)
+  #define LAT_FUNCTION() LAT_TRACE_SCOPE(__func__)
 #else
   // Not: `name` derleme zamanında sabit bir string literali olmalı; slot
   // satır başına `static const int` ile ilk geçişte bir kez çözümlenir.
