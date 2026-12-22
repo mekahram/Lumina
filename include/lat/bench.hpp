@@ -46,7 +46,7 @@ namespace lat {
 struct BenchOptions {
     long iterations = 1000000;        // ölçülen çağrı sayısı
     long warmup_iterations = 100000;  // kaydedilmeyen ısınma çağrıları
-    int pin_cpu = -1;                 // >= 0 ise bu çekirdeğe sabitle (Linux)
+    int pin_cpu = -1;                 // >= 0 ise kalibrasyondan önce bu mantıksal CPU’ya sabitle
     bool discard_migrated = true;     // çekirdek değiştiren örnekleri at
     long batch = 1;                   // örnek başına çağrı; 1 = tek tek (latency), 0 = otomatik
     long batch_target_ticks = 100;    // otomatik batch: örnek >= 100 tick (~%1 saat hatası)
@@ -67,16 +67,18 @@ struct BenchResult {
 
 class Bench {
 public:
-    explicit Bench(BenchOptions opt = {}) : opt_(opt), conv_(calibrate()) {
+    explicit Bench(BenchOptions opt = {}) : opt_(opt) {
         if (opt_.pin_cpu >= 0) {
-            pinned_ = pin_to_cpu(opt_.pin_cpu);
-            if (!pinned_)
-                std::fprintf(stderr, "lat: cekirdek %d'e sabitlenemedi (bu platformda desteklenmiyor olabilir)\n",
-                             opt_.pin_cpu);
+            if (pin_to_cpu(opt_.pin_cpu)) pinned_cpu_ = opt_.pin_cpu;
+            else std::fprintf(stderr, "lat: could not pin this thread to CPU %d, continuing with existing affinity\n",
+                              opt_.pin_cpu);
         }
-        prefer_performance_cores();  // macOS'ta P çekirdeği ipucu; diğerlerinde no-op
-        ov_ = measure_overhead();    // sabitlemeden SONRA ölç: aynı çekirdekte
+        prefer_performance_cores();
+        conv_ = calibrate();
+        ov_ = measure_overhead();
     }
+
+    int pinned_cpu() const noexcept { return pinned_cpu_; }
 
     BenchOptions& options() noexcept { return opt_; }
     const TickConverter& converter() const noexcept { return conv_; }
@@ -145,9 +147,10 @@ public:
     }
 
     void report(std::FILE* out = stdout) {
+        const auto affinity = pinned_cpu_ >= 0 ? "pinned to CPU " + std::to_string(pinned_cpu_)
+                                               : "no pin applied by Bench";
         std::fprintf(out, "\n== lat bench | saat: %s, %.3f GHz | vergi %.1f ns dusuldu | %s ==\n",
-                     Clock::name, conv_.ghz(), conv_.to_ns(ov_.min),
-                     pinned_ ? "sabitlendi" : "sabitlenmedi");
+                     Clock::name, conv_.ghz(), conv_.to_ns(ov_.min), affinity.c_str());
         print_header(out);
         for (auto& r : results_) {
             std::string label = r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
@@ -173,9 +176,9 @@ public:
 
 private:
     BenchOptions opt_;
-    TickConverter conv_;
+    TickConverter conv_{1.0};
     Overhead ov_;
-    bool pinned_ = false;
+    int pinned_cpu_ = -1;
     std::vector<BenchResult> results_;
 };
 

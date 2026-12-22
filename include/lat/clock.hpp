@@ -25,7 +25,8 @@
   #else
     #include <x86intrin.h>
   #endif
-#elif !defined(LAT_FORCE_CHRONO) && (defined(__aarch64__) || defined(_M_ARM64))
+// Native MSVC ARM64 does not accept GNU inline assembly. Use steady_clock there.
+#elif !defined(LAT_FORCE_CHRONO) && defined(__aarch64__) && !defined(_MSC_VER)
   #define LAT_CLOCK_ARM64 1
 #else
   #define LAT_CLOCK_CHRONO 1

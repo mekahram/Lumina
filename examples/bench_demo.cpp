@@ -9,7 +9,7 @@
 
 int main() {
     lat::BenchOptions opt;
-    opt.pin_cpu = 2;                 // Linux: 2 numaralı çekirdeğe sabitle
+    // opt.pin_cpu = 2;  // Choose a logical CPU allowed by your system.
     lat::Bench b(opt);
 
     // --- 1) do_not_optimize neden gerekli? -------------------------------

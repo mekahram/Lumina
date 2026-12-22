@@ -5,6 +5,14 @@ on:
   pull_request:
 
 jobs:
+  windows-cpu:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64 -DLAT_BUILD_INSTRUMENT=OFF -DLAT_BUILD_EXAMPLES=OFF
+      - run: cmake --build build --config Release --target test_cpu test_scope
+      - run: ctest --test-dir build -C Release -R '^(cpu|scope)$' --output-on-failure
+
   build-test:
     strategy:
       fail-fast: false

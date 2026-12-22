@@ -126,7 +126,7 @@ endif()
 # --- Testler --------------------------------------------------------------
 if(LAT_BUILD_TESTS)
   enable_testing()
-  foreach(t clock histogram overhead scope export bench rate timeseries)
+  foreach(t clock cpu histogram overhead scope export bench rate timeseries)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE lat)
     add_test(NAME ${t} COMMAND test_${t})
