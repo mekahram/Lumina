@@ -122,6 +122,7 @@ def render(doc, title="", live=False):
     template = Path(__file__).with_name("trace.html").read_text(encoding="utf-8")
     payload = json.dumps(doc, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
     return (template.replace("LAT_LIVE", "true" if live else "false")
+            .replace("LAT_REVISION", str(live))
             .replace("LAT_TITLE", html.escape(title).replace("LAT_DATA", "LAT&#95;DATA"))
             .replace("LAT_DATA", payload.replace("<", r"\u003c")))
 

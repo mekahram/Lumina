@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import trace_report as report
 import resolve_symbols
+import serve_profile
 import check_regression as checks
 
 
@@ -39,6 +40,24 @@ class Reports(unittest.TestCase):
             f.write_text(json.dumps(classic))
             other = checks.series([f], "p99", False)
             self.assertTrue(checks.compare({"bench": checks.stats([5])}, other, 10, 0)[0]["failed"])
+
+    def test_live(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/"live.json"
+            live = serve_profile.Snapshot(p)
+            live.refresh()
+            self.assertFalse(live.page)
+            p.write_text(json.dumps(fixture()))
+            live.refresh()
+            previous = live.page
+            self.assertIn(live.revision.encode(), previous)
+            self.assertNotIn(b"LAT_REVISION", previous)
+            p.write_text("{")
+            live.refresh()
+            self.assertEqual(live.page, previous)
+            p.write_text(json.dumps(dict(fixture(), clock="next")))
+            live.refresh()
+            self.assertNotEqual(live.page, previous)
 
     def test_trace(self):
         data = fixture()
