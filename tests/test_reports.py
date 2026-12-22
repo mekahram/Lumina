@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import trace_report as report
 import resolve_symbols
 import serve_profile
+import sample_profile
 import check_regression as checks
 
 
@@ -58,6 +59,16 @@ class Reports(unittest.TestCase):
             p.write_text(json.dumps(dict(fixture(), clock="next")))
             live.refresh()
             self.assertNotEqual(live.page, previous)
+
+    def test_samples(self):
+        perf = ["app 1 cycles:", "   12 foo+0x4 (foo.so)", "   13 main (app)", "",
+                "app 1 cycles:", "   14 worker (app)"]
+        self.assertEqual(sample_profile.convert(sample_profile.perf_rows(perf), 1000),
+                         [(["main", "foo"], 1000000), (["worker"], 1000000)])
+        rows = sample_profile.csv_rows(["Stack,CPU,Count", "main;run,2,4"])
+        self.assertEqual(sample_profile.convert(rows, 100), [(["CPU 2", "main", "run"], 40000000)])
+        with self.assertRaises(ValueError):
+            sample_profile.convert([], 100)
 
     def test_trace(self):
         data = fixture()

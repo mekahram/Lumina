@@ -14,6 +14,13 @@ int main() {
     lat::CachePadded<int> data[2]{};
     if (lat::shares_cache_line(data, data+1) || !lat::shares_cache_line(data, &data[0].value)) return 1;
     if (!lat::profiler::start()) return 1;
+    lat::SampleBuffer<2, 2> samples;
+    const std::uintptr_t frames[] = {1, 2, 3};
+    if (!samples.record_pc(42) || !samples.record(frames, 3, 2) || samples.record_pc(8) ||
+        samples.size() != 2 || samples.dropped() != 1 || samples.truncated() != 1 ||
+        !samples.save_csv("samples.csv")) return 1;
+    samples.reset();
+    if (samples.size() || samples.dropped()) return 1;
     lat::HardwareCounter cycles(lat::Counter::cycles, bsp);
     if (!cycles.start() || cycles.start()) return 1;
     const auto value = cycles.stop();

@@ -12,5 +12,6 @@
 #ifdef LAT_TRACE_SCOPES
 #include "metrics.hpp"
 #include "counters.hpp"
+#include "sampling.hpp"
 #endif
 #include "timeseries.hpp"

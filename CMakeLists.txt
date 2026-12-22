@@ -104,6 +104,7 @@ if(LAT_INSTALL)
     tools/trace_report.py
     tools/check_regression.py
     tools/serve_profile.py
+    tools/sample_profile.py
     tools/trace.html
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
   )
