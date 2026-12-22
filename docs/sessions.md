@@ -71,6 +71,12 @@ Mod B için `LAT_BUILD_INSTRUMENT=ON` ve `LAT_BUILD_TRACE=ON` ile derle. `lat_en
 
 `PeriodicMonitor` ardışık tikler arasındaki gerçek aralığı ve hedeften mutlak sapmayı tutar. Hedeften uzun her aralık bir kez sayılır. `lat::TrackedAllocator<T>` ile oluşturulan kapsayıcılar ayrılan ve geri verilen baytları raporlar. Bu değerler süreç belleğini veya sızıntıları doğrudan göstermez. `lat::ProfiledMutex` ilk `try_lock()` başarısızlıklarını ve kilit alma sürelerini toplar. `lat::CachePadded<T, 64>` ile alanları hizalayabilir, `lat::shares_cache_line<64>(&a, &b)` ile iki başlangıç adresini karşılaştırabilirsin. Satır boyutunu hedef işlemciye göre seç.
 
+## Kaynak satırları
+
+`python3 tools/plot_profile.py session.lat -e ./app --source-root . -o source.html`
+ile [kaynak panelini](source-correlation.md) etkinleştir. Her kayıt için aynı derlemenin
+debug sembollerini ve kaynak kodunu kullan.
+
 ## Dışa aktarma ve karşılaştırma
 
 ```sh

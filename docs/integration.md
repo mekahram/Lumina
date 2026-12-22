@@ -31,6 +31,8 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
   share/lat/tools/
     plot_profile.py
     resolve_symbols.py
+    source_correlation.py
+    source_view.js
     html_report.py
     flamegraph.py
     trace_report.py
@@ -226,6 +228,10 @@ içerir. Flame Graph'ta gizlenen fonksiyonun kendi süresi en yakın görünür
 ---
 
 ### Çevrimdışı sembol çözümleme
+
+Fonksiyon adlarını ve adresleri kaynak dosyasıyla eşleştirmek için
+[kaynak eşleştirme kılavuzuna](source-correlation.md) bak. `--source-root` verilirse
+rapor ilgili satırların bir kopyasını içerir.
 
 Mod B'de çalışma sırasında adı bulunamayan fonksiyonları sonradan çözmek için
 `tools/resolve_symbols.py` kullan. Kurulu paket aynı dosyayı `${LAT_TOOLS_DIR}`

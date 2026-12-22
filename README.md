@@ -40,6 +40,19 @@ python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --runs 3
 
 [run.py](examples/mode_b/run.py) olmadan `./build/mode-b-demo/mode_b_demo` çalıştırırsan geçerli dizine birer `baseline.json`, `baseline.lat`, `candidate.json` ve `candidate.lat` yazılır. Dosyalar sonraki çalıştırmada yenilenir. Raporları ayrı tutmak için betiğe `--out başka-bir-dizin` ver.
 
+## Fonksiyondan kaynak satırına git
+
+Hızlı başlangıçtaki derlemeyle [Source Code Correlation](docs/source-correlation.md) görünümünü çalıştır.
+
+```sh
+python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo \
+  --source-root . --github mekahram/Lumina --out build/source-demo
+```
+
+`build/source-demo/index.html` içinde **Source correlation** bağlantısını aç. `feed::flush_journal` fonksiyonunu seçerek p99 değişimini ve kaynak satırını gör. **10 longest captured calls** bölümünde bir alt çağrıya tıklayarak ilgili dosyaya geçebilirsin. Süreler fonksiyona aittir. Satır ısı haritası için ayrıca `--pc-samples` ile gerçek adres örneklerini ver.
+
+Kendi uygulamanda `python3 tools/plot_profile.py session.lat -e ./my_app --source-root . -o source.html` kullan. Klasik Mod B JSON dosyası da desteklenir. **Kaynak paylaşımı** için dikkatli ol. `--source-root` seçilen dizindeki C++ satırlarını HTML ve çözülmüş JSON içine kopyalar. `--github` isteğe bağlıdır.
+
 ## Kendi uygulamanda Mod B
 
 ### CMake bağlantısı
