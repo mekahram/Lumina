@@ -120,6 +120,8 @@ def render(doc, title="", live=False):
         _, parents, own = index(doc)
         doc = dict(doc, parents=parents, own=own)
     template = Path(__file__).with_name("trace.html").read_text(encoding="utf-8")
+    if doc.get("sources"):
+        template = template.replace("// SOURCE_VIEW", Path(__file__).with_name("source_view.js").read_text(encoding="utf-8"))
     payload = json.dumps(doc, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
     return (template.replace("LAT_LIVE", "true" if live else "false")
             .replace("LAT_REVISION", str(live))

@@ -215,7 +215,7 @@ def compare_source_performance(before, after):
         return rows
 
     left, right = group(before), group(after)
-    for key in left.keys() & right.keys():
+    for key in sorted(left.keys() & right.keys()):
         if len(left[key]) != 1 or len(right[key]) != 1:
             continue
         a, b = left[key][0], right[key][0]
@@ -225,12 +225,24 @@ def compare_source_performance(before, after):
                    baseline_p99_ns=old, candidate_p99_ns=new, delta_ns=new-old)
 
 
+def add_baseline(before, after):
+    if before.get("mode") != after.get("mode"):
+        raise ValueError("Compare two captures of the same mode")
+    by_function = {(r["thread"], r["name"]): r for r in compare_source_performance(before, after)}
+    for thread, entry in functions(after):
+        entry.pop("baseline_p99_ns", None)
+        row = by_function.get((thread, entry["name"]))
+        if row:
+            entry["baseline_p99_ns"] = row["baseline_p99_ns"]
+
+
 def add_options(parser):
     parser.add_argument("--source-root", type=Path, help="embed excerpts from C/C++ files below this directory")
     parser.add_argument("--build-root", help="replace this debug path prefix with --source-root")
     parser.add_argument("--context", type=int, default=10, help="source lines on each side (0–100)")
     parser.add_argument("--nm", help="nm or llvm-nm for named functions")
     parser.add_argument("--github", help="OWNER/REPO for links to files matching the checkout's HEAD")
+    parser.add_argument("--baseline", type=Path, help="compare p99 with an earlier JSON or .lat capture")
     parser.add_argument("--pc-samples", type=Path, help="Stack,Count CSV with sampled leaf addresses")
 
 
@@ -239,6 +251,9 @@ def enrich(doc, args, resolve_raw=True):
                                build_root=args.build_root, github=args.github, tool=args.tool,
                                nm=args.nm, load_base=args.load_base, image_base=args.image_base,
                                pc_samples=args.pc_samples, resolve_raw=resolve_raw)
+    if args.baseline:
+        import trace_report
+        add_baseline(trace_report.read(args.baseline), doc)
     print(f"Source matches: {matched}/{total} function entries.")
     if not matched:
         print("Check debug symbols, the exact binary and --build-root. No source was embedded.",

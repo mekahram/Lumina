@@ -107,6 +107,7 @@ if(LAT_INSTALL)
     tools/serve_profile.py
     tools/sample_profile.py
     tools/trace.html
+    tools/source_view.js
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
   )
   install(EXPORT latTargets

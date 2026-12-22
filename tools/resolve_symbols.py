@@ -199,7 +199,7 @@ def main():
         done, total = resolve(data, args.binary.resolve(), args.tool, args.load_base, args.image_base, args.parser)
         if args.source_root:
             source_correlation.enrich(data, args, resolve_raw=False)
-        elif args.pc_samples or args.github or args.build_root or args.nm:
+        elif args.baseline or args.pc_samples or args.github or args.build_root or args.nm:
             ap.error("Source options require --source-root")
         output.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except (ValueError, OSError, OverflowError, struct.error) as error:

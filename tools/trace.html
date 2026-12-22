@@ -29,6 +29,7 @@ canvas{width:100%;cursor:crosshair;display:block}.plot{position:relative;overflo
 <script type="application/json" id="payload">LAT_DATA</script>
 <script>
 "use strict";
+// SOURCE_VIEW
 const doc=JSON.parse(document.getElementById("payload").textContent);
 const get=id=>document.getElementById(id), body=get("body"), nav=get("controls");
 function el(parent,tag,text,cls){
@@ -54,7 +55,7 @@ function card(grid,title,n,warn=false){
 function table(parent,headers,rows){
   const table=el(el(parent,"div",undefined,"scroll"),"table"), h=el(table,"tr");
   headers.forEach(name=>el(h,"th",name));
-  for(const row of rows){const tr=el(table,"tr");row.forEach(val=>el(tr,"td",val))}
+  for(const row of rows){const tr=el(table,"tr");row.forEach(val=>{const td=el(tr,"td");if(typeof val==="function")val(td);else td.textContent=val})}
   if(!rows.length)el(parent,"p","No matching data");
 }
 const search=el(nav,"input");search.type="search";search.placeholder="Find a function…";
@@ -159,6 +160,39 @@ function session(){
       canvas.onclick=ev=>{const b=hit(ev);if(b){focus=b.e;render()}};
     }
   }
+  function overlapView(active,openSource){
+    // A concurrent span is evidence of overlap, not proof of which thread owned a mutex.
+    let wait=null;
+    for(const e of active)if(e.slot.kind==="lock" && e.value && (!wait||wait.dur<e.dur))wait=e;
+    if(!wait||!wait.dur)return;
+    let caller=wait.parent;
+    while(caller&&!caller.slot.source_ref)caller=caller.parent;
+    if(!caller)return;
+    let best=null,shared=0;
+    const overlap=e=>Math.max(0,Math.min(e.start+e.dur,wait.start+wait.dur)-Math.max(e.start,wait.start));
+    for(const e of active){
+      if(e.tid===wait.tid||!e.slot.source_ref)continue;
+      const own=overlap(e)-e.children.reduce((n,c)=>n+overlap(c),0);
+      if(own>shared){best=e;shared=own}
+    }
+    if(!best)return;
+    const s=section("Concurrent calls during lock contention",wait.slot.name+" · "+
+      ns(overlap(best))+" overlap with another thread. Overlap alone cannot identify the lock owner.");
+    const first=Math.min(wait.start,best.start);
+    const range=Math.max(wait.start+wait.dur,best.start+best.dur)-first;
+    for(const [e,frame,color] of [[best,best,"#3076dd"],[wait,caller,"#c33b55"]]){
+      const row=el(s,"div",undefined,"row");
+      row.style.marginTop="10px";
+      const link=button(row,threads.get(e.tid).label+" · "+e.slot.name,()=>openSource(frame.slot));
+      link.style.cssText="width: min(310px,100%);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left";
+      link.title="View source of "+frame.slot.name;
+      const track=el(row,"div");
+      track.style.cssText="flex:1;min-width:90px;background:#182439";
+      const span=el(track,"div");
+      Object.assign(span.style,{height:"18px",background:color,marginLeft:100*(e.start-first)/range+"%",width:100*e.dur/range+"%"});
+      el(row,"span",ns(e.dur));
+    }
+  }
   function render(){
     body.replaceChildren();
     const active=events.filter(e=>threadOK(e)&&cpuOK(e)),filtered=active.filter(e=>matches(e.slot.name));
@@ -174,6 +208,12 @@ function session(){
     const few=entries.filter(e=>e.calls<10000).length;
     if(few||near)el(body,"p","Quality · "+few+" series below 10,000 calls for p99.99 · "+near+" medians close to clock precision or cost.");
     timeline(active);
+    const openSource = doc.sources && typeof sourceView === "function"
+      ? sourceView(body, [{entries:all.filter(threadOK),sources:doc.sources,line_samples:doc.line_samples}], ns, focus?.slot)
+      : null;
+    if(openSource)overlapView(active,openSource);
+    const sourceLink = (e,label) => openSource && e.source_ref
+      ? td => button(td,label,()=>openSource(e)) : label;
     const worst=section("10 longest captured calls","Expand a call to see the nested work. Child times are already included in their parent.");
     for(const e of filtered.filter(e=>["scope","function","lock","allocation"].includes(e.slot.kind)).sort((a,b)=>b.dur-a.dur).slice(0,10)){
       const d=el(worst,"details");
@@ -182,7 +222,7 @@ function session(){
         if(!d.open||d.children.length>1)return;
         const rows=[];
         function visit(n,level){
-          rows.push(["↳ ".repeat(level)+n.slot.name,ns(n.dur),ns(n.own),ns(n.start-e.start)]);
+          rows.push([sourceLink(n.slot,"↳ ".repeat(level)+n.slot.name),ns(n.dur),ns(n.own),ns(n.start-e.start)]);
           for(const x of n.children)visit(x,level+1);
         }
         visit(e,0);table(d,["Call","Inclusive","Self","Offset"],rows);
@@ -219,7 +259,7 @@ function session(){
     const counters=entries.filter(e=>e.kind==="counter");
     if(counters.length)table(section("Hardware counters","Raw counts over recorded windows."),["Counter","Thread","Windows","Count"],counters.map(e=>[e.name,e.thread,count(e.calls),count(e.value)]));
     table(totals,["Function","Thread","Kind","Calls","Total","p50","p99","Max","Budget","Late"],timed.map(e=>
-      [e.name,e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
+      [sourceLink(e,e.name),e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
     const periods=entries.filter(e=>e.kind==="period");
     if(periods.length)table(section("Periodic jitter","Late counts intervals longer than the target. Jitter is the absolute deviation."),
       ["Loop","Thread","Target","Min","Mean","Max","Mean jitter","p99 jitter","Max jitter","Late"],
@@ -228,9 +268,15 @@ function session(){
     if(mem.length)table(section("Tracked memory"),["Allocator","Thread","Operation","Calls","Bytes"],mem.map(e=>[e.name,e.thread,e.kind,count(e.calls),count(e.value)]));
     if(locks.length)table(section("Lock contention"),["Lock","Thread","Attempts","Failed first try","p99 wait","Max wait"],locks.map(e=>[e.name,e.thread,count(e.calls),count(e.value),ns(e.p99_ns),ns(e.max_ns)]));
   }
+  if(doc.sources && Object.keys(doc.sources).length)
+    button(nav,"Source",()=>{
+      if(!get("source")){thread.value="";render()}
+      get("source")?.scrollIntoView();
+    });
   thread.onchange=cpu.onchange=()=>{focus=null;render()};
   direction.onchange=search.oninput=render;
   render();
+  if(typeof location!=="undefined" && location.hash==="#source")get("source")?.scrollIntoView();
 }
 if(doc.diff)differential();else session();
 if(LAT_LIVE){

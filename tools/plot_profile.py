@@ -6,6 +6,7 @@ Examples:
   python3 tools/plot_profile.py baseline.json candidate.json --kind diff -o diff.svg
   python3 tools/plot_profile.py timeseries.json --kind timeseries -o timeline.png
   python3 tools/plot_profile.py stacks.folded -o flame.svg
+  python3 tools/plot_profile.py session.lat -e ./app --source-root . -o source.html
 
 HTML reports and folded stack SVG files work offline without extra packages.
 Other PNG, SVG and PDF exports require Matplotlib."""
@@ -22,6 +23,8 @@ if _TOOLS_DIR not in sys.path:
 import flamegraph  # noqa: E402
 import html_report  # noqa: E402
 import trace_report  # noqa: E402
+import resolve_symbols  # noqa: E402
+import source_correlation  # noqa: E402
 
 
 # --- Veri yükleme ve saf Python hesaplamalar (bağımlılıksız) ----------------
@@ -34,12 +37,14 @@ def fmt_ns(ns: float) -> str:
     return f"{ns:.1f} ns"
 
 
-def load_datasets(paths: list, only=None) -> list:
+def load_datasets(paths: list, only=None, source_options=None) -> list:
     """JSON dosyalarını yükler ve isteğe bağlı --only alt dize filtresi uygular."""
     datasets = []
     for path in paths:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
+        if source_options:
+            source_correlation.enrich(data, source_options)
         entries = []
         for e in data.get("entries", []):
             if only and not any(s in e.get("name", "") for s in only):
@@ -48,6 +53,8 @@ def load_datasets(paths: list, only=None) -> list:
         datasets.append({
             "path": path,
             "label": Path(path).name,
+            "sources": data.get("sources", {}),
+            "line_samples": data.get("line_samples"),
             "meta": {
                 "mode": data.get("mode", ""),
                 "clock": data.get("clock", ""),
@@ -565,7 +572,20 @@ def main():
     ap.add_argument("--title", default="", help="custom title")
     ap.add_argument("--thread", help="thread name or id for folded trace export")
     ap.add_argument("--reverse", action="store_true", help="export leaf-first folded stacks")
+    source_correlation.add_options(ap)
+    ap.add_argument("-e", "--binary", type=Path, help="debug binary matching the selected profile")
+    ap.add_argument("--load-base", type=resolve_symbols.address)
+    ap.add_argument("--image-base", type=resolve_symbols.address)
+    ap.add_argument("--tool", help="path to addr2line, llvm-addr2line or atos")
     args = ap.parse_args()
+    if args.source_root:
+        if len(args.files) != 1 or args.files[0].lower().endswith(".folded"):
+            ap.error("Correlate each binary with its own JSON or .lat capture")
+        if args.output == "latency.png" and args.kind == "percentile":
+            args.output = "source.html"
+    elif any(x is not None for x in (args.binary, args.pc_samples, args.baseline, args.nm, args.github,
+                                     args.build_root, args.tool, args.load_base, args.image_base)):
+        ap.error("Source lookup requires --source-root")
     if args.kind == "diff-flame":
         doc = trace_report.differential(args.files)
         output = "comparison.html" if args.output == "latency.png" else args.output
@@ -587,6 +607,8 @@ def main():
     if first_doc.get("mode") == "trace":
         if len(args.files) != 1:
             ap.error("Supply one session at a time")
+        if args.source_root:
+            source_correlation.enrich(first_doc, args)
         defaults = {"perfetto": "perfetto.json", "json": "trace.json", "folded": "trace.folded"}
         out = defaults.get(args.kind, "session.html") if args.output == "latency.png" else args.output
         trace_report.export(first_doc, out, args.kind, args.title, args.thread, args.reverse)
@@ -610,7 +632,7 @@ def main():
         return
 
     # 3) Standart profil / benchmark / rate JSON dosyaları
-    datasets = load_datasets(args.files, only=args.only)
+    datasets = load_datasets(args.files, only=args.only, source_options=args if args.source_root else None)
     if not flatten_entries(datasets):
         raise SystemExit("error: no matching data")
 

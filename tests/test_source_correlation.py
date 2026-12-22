@@ -11,6 +11,8 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 import source_correlation as sc
+import trace_report
+import html_report
 
 
 def trace():
@@ -32,6 +34,34 @@ class SourceTests(unittest.TestCase):
                             "double price(double x) { return x; }\n}\nint main() { return 0; }\n")
         self.binary = self.root / "test app"
         self.binary.touch()
+
+    def test_offline_view(self):
+        self.cpp.write_text("int f() {}\n// </script><script>throw 1</script>\nint g() {}\n")
+        doc = trace()
+        doc.update(clock="test", overhead_ns=0, resolution_ns=1, storage_bytes=4000, rejected=0)
+        thread = doc["threads"][0]
+        thread.update(dropped=0, incomplete=0, overflow=0, migrations=0)
+        for entry in thread["entries"]:
+            entry.update(calls=2, p50_ns=5, max_ns=entry["p99_ns"], budget_ns=0, violations=0, value=0)
+        for (_, entry), n in zip(sc.functions(doc), [1, 3]):
+            entry["source"] = f"work.cpp:{n}"
+        self.assertEqual(sc.correlate(doc, self.root), (2, 2))
+        sc.add_baseline(trace(), doc)
+        doc["sources"]["work.cpp:1"]["url"] = "javascript:alert(1)"
+        doc["line_samples"] = dict(samples=2, mapped=2, files={"work.cpp": {"3": 2}})
+        page = trace_report.render(doc)
+        self.assertEqual(page.count("</script>"), 2)
+        self.assertIn("function sourceView", page)
+        classic = dict(label="example", entries=thread["entries"], sources=doc["sources"])
+        report = html_report.build_html_report([classic])
+        self.assertIn("function sourceView", report)
+        self.assertNotIn("</script><script>throw", report)
+        if shutil.which("node"):
+            path = self.root / "report.html"
+            path.write_text(page)
+            subprocess.run(["node", str(Path(__file__).with_name("test_source_view.js")), str(path)], check=True)
+            subprocess.run(["node", "--check"], input=report.split("<script>", 1)[1].split("</script>")[0],
+                           text=True, check=True)
 
     def test_paths(self):
         tree = sc.SourceTree(self.root, context=1, build_root=r"C:\agent\src")
@@ -96,6 +126,13 @@ class SourceTests(unittest.TestCase):
         for (_, entry), n in zip(sc.functions(data), [2, 3]):
             self.assertEqual(sc.get_function_source(data, entry)["lines"], [self.cpp.read_text().splitlines()[n-1]])
         self.assertEqual(data["events"], doc["events"])
+        classic = dict(mode="instrument", entries=[dict(name="engine::price(int)", calls=1)])
+        profile.write_text(json.dumps(classic))
+        page = self.root / "classic.html"
+        subprocess.run([sys.executable, str(TOOLS / "plot_profile.py"), str(profile),
+                        "-e", str(self.binary), "--source-root", str(self.root), "-o", str(page)], check=True)
+        self.assertIn("work.cpp:2", page.read_text())
+        self.assertIn("function sourceView", page.read_text())
 
 
 if __name__ == "__main__":

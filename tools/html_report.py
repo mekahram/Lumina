@@ -11,13 +11,19 @@ def _safe_json_for_script(obj) -> str:
 def build_html_report(datasets: list, title: str = "lat Performance Report") -> str:
     """datasets: [{'label': str, 'meta': dict, 'entries': list}, ...] -> HTML metni."""
     payload = _safe_json_for_script({"title": title, "datasets": datasets})
+    if any(ds.get("sources") for ds in datasets):
+        # Source comments may contain HTML parser control sequences.
+        payload = payload.replace("<", r"\u003c")
     safe_title = (
         title.replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
-    return _HTML_TEMPLATE.replace("__TITLE__", safe_title).replace("__PAYLOAD__", payload)
+    template = _HTML_TEMPLATE
+    if any(ds.get("sources") for ds in datasets):
+        template = template.replace("// SOURCE_VIEW", Path(__file__).with_name("source_view.js").read_text(encoding="utf-8"))
+    return template.replace("__TITLE__", safe_title).replace("__PAYLOAD__", payload)
 
 
 def write_html_report(datasets: list, output_path: str, title: str = "lat Performance Report") -> None:
@@ -479,6 +485,7 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
     <div style="margin-top:14px; overflow-x:auto"><table id="diffTable"></table></div>
   </section>
 
+  <div id="sourceHost"></div>
   <section class="table-panel">
     <h2>All measurements</h2>
     <table id="metricsTable"></table>
@@ -1121,6 +1128,9 @@ function renderDiff() {
   tbl.appendChild(tbody);
 }
 
+// SOURCE_VIEW
+const openSource = typeof sourceView === "function"
+  ? sourceView(document.getElementById("sourceHost"), DATA.datasets, fmtNs) : null;
 let sortKey = "total_ns", sortAsc = false;
 function renderTable() {
   const tbl = document.getElementById("metricsTable");
@@ -1171,7 +1181,13 @@ function renderTable() {
         sw.className = "swatch";
         sw.style.cssText = `display:inline-block;margin-right:8px;vertical-align:middle;background:${s.color}`;
         td.appendChild(sw);
-        td.appendChild(document.createTextNode(v));
+        if (openSource && s.entry.source_ref) {
+          const link = document.createElement("button");
+          link.textContent = v;
+          link.className = "btn";
+          link.onclick = () => openSource(s.entry);
+          td.appendChild(link);
+        } else td.appendChild(document.createTextNode(v));
       } else if (k === "calls") {
         td.textContent = fmtInt(v);
       } else {
