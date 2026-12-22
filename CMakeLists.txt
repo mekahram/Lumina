@@ -143,6 +143,24 @@ if(LAT_BUILD_TESTS)
     target_link_libraries(test_instrument PRIVATE lat)
     lat_enable_instrumentation(test_instrument)
     add_test(NAME instrument COMMAND test_instrument)
+
+    set(_lat_wrapper_dir "")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$" AND LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS
+       AND NOT LAT_CAN_EXCLUDE_INSTRUMENT_FILES)
+      _lat_clang_stdlib_wrappers(_lat_wrapper_dir)
+    endif()
+    if(_lat_wrapper_dir)
+      foreach(mode IN ITEMS ON OFF)
+        add_library(vector_probe_${mode} STATIC tests/vector_probe.cpp)
+        target_compile_options(vector_probe_${mode} PRIVATE -O0)
+        lat_enable_instrumentation(vector_probe_${mode} EXCLUDE_STDLIB ${mode})
+        # Link the instrumented object directly to our hook counter, bypassing
+        # both the report filter and the regular instrumentation runtime.
+        add_executable(test_hooks_${mode} tests/test_hooks.cpp $<TARGET_OBJECTS:vector_probe_${mode}>)
+        target_link_libraries(test_hooks_${mode} PRIVATE lat)
+        add_test(NAME clang_stdlib_${mode} COMMAND test_hooks_${mode} ${mode})
+      endforeach()
+    endif()
   endif()
 
   # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).

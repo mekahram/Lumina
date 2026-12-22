@@ -1,4 +1,5 @@
 include(CheckCXXCompilerFlag)
+include(CheckCXXSourceCompiles)
 # The probe has no profiling runtime. Linking an executable would reject
 # supported flags on platforms without __cyg_profile_func_* in libc.
 function(_lat_check_instrumentation_flags)
@@ -14,6 +15,55 @@ option(LAT_INSTRUMENT_EXCLUDE_STDLIB "Exclude standard library frames in Mode B"
        ${LAT_CAN_EXCLUDE_INSTRUMENT_FILES})
 set(LAT_INSTRUMENT_EXCLUDE_FILES "" CACHE STRING
     "Additional file name substrings to exclude from Mode B (semicolon-separated)")
+
+option(LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS
+       "Suppress Clang instrumentation while parsing standard C++ headers" ON)
+
+function(_lat_clang_stdlib_wrappers out)
+  # Reuse one set per build directory. Only opted-in targets get this path.
+  get_property(wrappers DIRECTORY PROPERTY LAT_CLANG_STDLIB_DIR)
+  set(${out} "${wrappers}" PARENT_SCOPE)
+  if(wrappers)
+    return()
+  endif()
+
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} -Werror=unknown-pragmas")
+  check_cxx_source_compiles([=[
+    #pragma clang attribute push(__attribute__((no_instrument_function)), apply_to = function)
+    void lat_probe() {}
+    #pragma clang attribute pop
+  ]=] LAT_CAN_WRAP_CLANG_STDLIB)
+  if(NOT LAT_CAN_WRAP_CLANG_STDLIB)
+    return()
+  endif()
+
+  # Only forward headers installed in this toolchain. Inventing missing headers
+  # (e.g. <format> on old SDKs) would change the result of __has_include.
+  foreach(dir IN LISTS CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+    if(NOT EXISTS "${dir}/vector" OR NOT EXISTS "${dir}/type_traits" OR NOT EXISTS "${dir}/algorithm")
+      continue()
+    endif()
+    file(GLOB headers LIST_DIRECTORIES false RELATIVE "${dir}" "${dir}/[a-z]*")
+    list(FILTER headers INCLUDE REGEX "^[a-z][a-z0-9_]*$")
+    # A changed SDK must not leave obsolete wrappers on the include path.
+    string(SHA256 key "${dir};${headers}")
+    string(SUBSTRING "${key}" 0 12 key)
+    set(wrappers "${CMAKE_CURRENT_BINARY_DIR}/lat-stdlib-${key}")
+    foreach(header IN LISTS headers)
+      # No include guard: <cassert>, for instance, can be included repeatedly.
+      file(GENERATE OUTPUT "${wrappers}/${header}" CONTENT
+"#pragma clang system_header
+#pragma clang attribute push(__attribute__((no_instrument_function)), apply_to = function)
+#include_next <${header}>
+#pragma clang attribute pop
+")
+    endforeach()
+    set_property(DIRECTORY PROPERTY LAT_CLANG_STDLIB_DIR "${wrappers}")
+    set(${out} "${wrappers}" PARENT_SCOPE)
+    return()
+  endforeach()
+endfunction()
 
 function(lat_enable_instrumentation target)
   cmake_parse_arguments(PARSE_ARGV 1 LAT "" "EXCLUDE_STDLIB"
@@ -56,6 +106,16 @@ function(lat_enable_instrumentation target)
   elseif(NOT "${files}" STREQUAL "")
     message(FATAL_ERROR "lat: ${CMAKE_CXX_COMPILER_ID} cannot use EXCLUDE_FILES. Compile these files in a separate target without lat_enable_instrumentation().")
   elseif(LAT_EXCLUDE_STDLIB)
+    if(LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS AND CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$")
+      _lat_clang_stdlib_wrappers(wrappers)
+      if(wrappers)
+        target_include_directories(${target} SYSTEM BEFORE PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${wrappers}>")
+        message(STATUS "lat: ${target} suppresses Clang hooks in standard C++ headers")
+      else()
+        message(STATUS "lat: ${target} cannot wrap standard headers, using report filtering only")
+      endif()
+    endif()
+    # Implicit special members and precompiled headers can still carry hooks.
     set(hide_stdlib true)
   endif()
 
@@ -70,7 +130,7 @@ function(lat_enable_instrumentation target)
     else()
       target_sources(${target} PRIVATE "${filter}")
     endif()
-    message(STATUS "lat: ${target} filters symbols at report time; compiler hooks are still active")
+    message(STATUS "lat: ${target} filters remaining matching symbols at report time")
   endif()
 
   if(LAT_CAN_INSTRUMENT_AFTER_INLINING)
