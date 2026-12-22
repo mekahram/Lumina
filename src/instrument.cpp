@@ -28,19 +28,19 @@
 #include <lat/export.hpp>
 
 #if __has_include(<cxxabi.h>)
-  #include <cxxabi.h>
-  #define LAT_HAS_CXXABI 1
+#include <cxxabi.h>
+#define LAT_HAS_CXXABI 1
 #endif
 
-#if (defined(__VXWORKS__) || defined(__vxworks)) && defined(_WRS_KERNEL) && \
+#if (defined(__VXWORKS__) || defined(__vxworks)) && defined(_WRS_KERNEL) &&                        \
     __has_include(<symLib.h>) && __has_include(<sysSymTbl.h>)
-  #include <vxWorks.h>
-  #include <symLib.h>
-  #include <sysSymTbl.h>
-  #define LAT_SYMBOL_VXWORKS_DKM 1
+#include <vxWorks.h>
+#include <symLib.h>
+#include <sysSymTbl.h>
+#define LAT_SYMBOL_VXWORKS_DKM 1
 #elif __has_include(<dlfcn.h>)
-  #include <dlfcn.h>
-  #define LAT_SYMBOL_DLADDR 1
+#include <dlfcn.h>
+#define LAT_SYMBOL_DLADDR 1
 #endif
 
 #include <algorithm>
@@ -65,7 +65,8 @@ constexpr int kMaxFlameDepth = 64;
 constexpr std::size_t kTableBits = 12;
 constexpr std::size_t kTableSize = std::size_t{1} << kTableBits;  // thread başına 4096 fonksiyon
 constexpr std::size_t kStackTableBits = 12;
-constexpr std::size_t kStackTableSize = std::size_t{1} << kStackTableBits;  // 4096 benzersiz yığın yolu
+constexpr std::size_t kStackTableSize = std::size_t{1}
+                                        << kStackTableBits;  // 4096 benzersiz yığın yolu
 
 struct Frame {
     void* fn;
@@ -80,8 +81,8 @@ struct FnSlot {
 };
 
 struct StackSlot {
-    std::uint64_t hash = 0;    // 0 = boş slot
-    void** frames = nullptr;   // ilk görülüşte bir kez ayrılır
+    std::uint64_t hash = 0;   // 0 = boş slot
+    void** frames = nullptr;  // ilk görülüşte bir kez ayrılır
     int depth = 0;
     std::uint64_t calls = 0;
     lat::ticks_t self_ticks = 0;
@@ -136,7 +137,7 @@ LAT_NO_INSTR lat::Histogram<>* lookup(ThreadState* s, void* fn) {
     for (std::size_t probe = 0; probe < kTableSize; ++probe, i = (i + 1) & (kTableSize - 1)) {
         FnSlot& slot = s->table[i];
         if (slot.fn == fn) return slot.hist;
-        if (slot.fn == nullptr) {               // ilk görülüş: bir kerelik ayırma
+        if (slot.fn == nullptr) {  // ilk görülüş: bir kerelik ayırma
             slot.hist = new lat::Histogram<>;
             slot.fn = fn;
             return slot.hist;
@@ -162,15 +163,15 @@ LAT_NO_INSTR void record_stack(ThreadState* s, int depth, std::uint64_t hash,
     for (std::size_t probe = 0; probe < kStackTableSize;
          ++probe, i = (i + 1) & (kStackTableSize - 1)) {
         StackSlot& slot = s->stacks[i];
-        if (slot.hash == hash && slot.depth == n &&
-            slot.frames[n - 1] == s->stack[n - 1].fn) {
+        if (slot.hash == hash && slot.depth == n && slot.frames[n - 1] == s->stack[n - 1].fn) {
             slot.self_ticks += self_ticks;
             ++slot.calls;
             return;
         }
         if (slot.hash == 0) {
             auto* arr = new void*[static_cast<std::size_t>(n)];
-            for (int k = 0; k < n; ++k) arr[k] = s->stack[k].fn;
+            for (int k = 0; k < n; ++k)
+                arr[k] = s->stack[k].fn;
             slot.frames = arr;
             slot.depth = n;
             slot.self_ticks = self_ticks;
@@ -218,7 +219,8 @@ LAT_NO_INSTR bool stdlib_symbol(std::string_view name) {
     name.remove_prefix(2);
     if (!name.empty() && name.front() == 'N') {
         name.remove_prefix(1);
-        while (!name.empty() && std::string_view("rVKRO").find(name.front()) != std::string_view::npos)
+        while (!name.empty() &&
+               std::string_view("rVKRO").find(name.front()) != std::string_view::npos)
             name.remove_prefix(1);
     }
     return name.size() >= 2 && name[0] == 'S' &&
@@ -258,7 +260,8 @@ LAT_NO_INSTR std::string symbol_name(void* fn) {
     // İsim yok (static fonksiyon ya da -rdynamic yok): modül + offset ver,
     // Linux'ta `addr2line -fCe <program> 0xOFFSET`, macOS'ta `atos` ile çözülür.
     char buf[64];
-    auto off = reinterpret_cast<std::uintptr_t>(fn) - reinterpret_cast<std::uintptr_t>(info.dli_fbase);
+    auto off =
+        reinterpret_cast<std::uintptr_t>(fn) - reinterpret_cast<std::uintptr_t>(info.dli_fbase);
     std::snprintf(buf, sizeof buf, "?? +0x%llx", static_cast<unsigned long long>(off));
     return buf;
 #else
@@ -276,7 +279,8 @@ LAT_NO_INSTR std::string filtered_name(void* fn) {
     if (!g.includes.empty() || !g.excludes.empty()) {
         auto qualified = qualified_name(name);
         if ((!g.includes.empty() && !matches_namespace(qualified, g.includes)) ||
-            matches_namespace(qualified, g.excludes)) return {};
+            matches_namespace(qualified, g.excludes))
+            return {};
     }
     return name;
 }
@@ -295,13 +299,15 @@ LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
 #ifdef LAT_HAS_TRACE
-    if (lat::profiler::detail::hook(fn, true, filtered_name)) { t_busy = false; return; }
+    if (lat::profiler::detail::hook(fn, true, filtered_name)) {
+        t_busy = false;
+        return;
+    }
 #endif
     ThreadState* s = state();
     int d = s->depth++;
     if (d < kMaxDepth) {
-        std::uint64_t parent_hash =
-            (d > 0) ? s->stack[d - 1].path_hash : 0xCBF29CE484222325ULL;
+        std::uint64_t parent_hash = (d > 0) ? s->stack[d - 1].path_hash : 0xCBF29CE484222325ULL;
         s->stack[d].fn = fn;
         s->stack[d].child_ticks = 0;
         s->stack[d].path_hash = mix_stack_hash(parent_hash, fn);
@@ -314,9 +320,12 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
 #ifdef LAT_HAS_TRACE
-    if (lat::profiler::detail::hook(fn, false, filtered_name)) { t_busy = false; return; }
+    if (lat::profiler::detail::hook(fn, false, filtered_name)) {
+        t_busy = false;
+        return;
+    }
 #endif
-    lat::ticks_t t1 = lat::Clock::stop();      // saat EN ÖNCE okunur
+    lat::ticks_t t1 = lat::Clock::stop();  // saat EN ÖNCE okunur
     ThreadState* s = state();
     if (s->depth > 0) {
         int d = --s->depth;
@@ -325,8 +334,10 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
             lat::ticks_t self =
                 total > s->stack[d].child_ticks ? (total - s->stack[d].child_ticks) : 0;
             if (d > 0) s->stack[d - 1].child_ticks += total;
-            if (auto* h = lookup(s, fn)) h->record(total);
-            else ++s->dropped;
+            if (auto* h = lookup(s, fn))
+                h->record(total);
+            else
+                ++s->dropped;
             record_stack(s, d + 1, s->stack[d].path_hash, self);
         } else {
             ++s->dropped;  // eşleşmeyen çıkış (longjmp vb.)
@@ -341,7 +352,7 @@ namespace lat {
 
 namespace detail {
 LAT_NO_INSTR void configure_report_filters(bool hide_stdlib, const char* includes,
-                                         const char* excludes) noexcept {
+                                           const char* excludes) noexcept {
     // A final executable can link multiple instrumented static libraries.
     const bool busy = t_busy;
     t_busy = true;
@@ -432,11 +443,13 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
 
     std::fprintf(out, "\n== lat profil (-finstrument-functions) | saat: %s, %.3f GHz ==\n",
                  Clock::name, conv.ghz());
-    std::fprintf(out, "Dikkat: sureler KAPSAYICI. Her alt cagri ebeveyne ~%.1f ns kanca vergisi ekler.\n",
-                 tax_ns);
+    std::fprintf(
+        out, "Dikkat: sureler KAPSAYICI. Her alt cagri ebeveyne ~%.1f ns kanca vergisi ekler.\n",
+        tax_ns);
     print_profile(entries, conv, ov.min, out);
-    write_profile_from_env(entries, conv, ov.min,
-                           ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
+    write_profile_from_env(
+        entries, conv, ov.min,
+        ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
 
     // LAT_FLAMEGRAPH=stacks.folded verilmişse Brendan Gregg folded-stack çıktısı yaz.
     if (const char* fg_path = std::getenv("LAT_FLAMEGRAPH"); fg_path && *fg_path) {
@@ -446,7 +459,10 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
                 if (slot.hash == 0 || slot.depth <= 0 || slot.self_ticks == 0) continue;
                 bool has_dummy = false;
                 for (int k = 0; k < slot.depth; ++k) {
-                    if (slot.frames[k] == dummy) { has_dummy = true; break; }
+                    if (slot.frames[k] == dummy) {
+                        has_dummy = true;
+                        break;
+                    }
                 }
                 if (has_dummy) continue;
                 std::string path;

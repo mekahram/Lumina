@@ -15,7 +15,8 @@
 static void busy_work(int rounds) {
     std::uint64_t x = 1;
     lat::do_not_optimize(x);
-    for (int i = 0; i < rounds; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
+    for (int i = 0; i < rounds; ++i)
+        x = (x ^ (x >> 29)) * 6364136223846793005ULL;
     lat::do_not_optimize(x);
 }
 
@@ -48,7 +49,8 @@ int main() {
         if (spike_bucket > 0 && spike_bucket != last_spike_bucket) {
             last_spike_bucket = spike_bucket;
             lat::ticks_t until = lat::Clock::start() + conv.from_ns(40000.0);
-            while (lat::Clock::start() < until) {}
+            while (lat::Clock::start() < until) {
+            }
         }
 
         lat::ticks_t t1 = lat::Clock::stop();

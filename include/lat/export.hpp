@@ -27,11 +27,11 @@
 namespace lat {
 
 struct ProfileMeta {
-    const char* mode;            // "scope" ya da "instrument"
-    const char* clock;           // Clock::name
+    const char* mode;   // "scope" ya da "instrument"
+    const char* clock;  // Clock::name
     double ghz;
-    double overhead_ns;          // düşülen saat vergisi
-    double hook_tax_ns = 0.0;    // sadece Mod B: alt çağrı başına ebeveyne eklenen vergi
+    double overhead_ns;        // düşülen saat vergisi
+    double hook_tax_ns = 0.0;  // sadece Mod B: alt çağrı başına ebeveyne eklenen vergi
 };
 
 namespace detail {
@@ -45,18 +45,26 @@ inline std::string json_escape(const std::string& s) {
     out.reserve(s.size() + 2);
     for (char c : s) {
         switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof buf, "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += c;
-                }
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof buf, "\\u%04x", c);
+                out += buf;
+            } else {
+                out += c;
+            }
         }
     }
     return out;
@@ -66,7 +74,10 @@ inline std::string json_escape(const std::string& s) {
 inline std::string csv_escape(const std::string& s) {
     if (s.find_first_of(",\"\n\r") == std::string::npos) return s;
     std::string out = "\"";
-    for (char c : s) { if (c == '"') out += '"'; out += c; }
+    for (char c : s) {
+        if (c == '"') out += '"';
+        out += c;
+    }
     return out + "\"";
 }
 
@@ -103,17 +114,16 @@ inline bool write_profile_csv(const std::vector<ProfileEntry>& entries, const Ti
     std::ofstream f(path);
     if (!f) return false;
     f.imbue(std::locale::classic());
-    f << "# mode=" << meta.mode << " clock=" << meta.clock
-      << " ghz=" << std::fixed << std::setprecision(4) << meta.ghz
-      << " overhead_ns=" << std::setprecision(2) << meta.overhead_ns
-      << " hook_tax_ns=" << meta.hook_tax_ns << '\n'
+    f << "# mode=" << meta.mode << " clock=" << meta.clock << " ghz=" << std::fixed
+      << std::setprecision(4) << meta.ghz << " overhead_ns=" << std::setprecision(2)
+      << meta.overhead_ns << " hook_tax_ns=" << meta.hook_tax_ns << '\n'
       << "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n";
     for (const auto& e : entries) {
         const auto& h = *e.hist;
         const double total = detail::fixed_total_ns(h, conv, ov);
         f << detail::csv_escape(e.name) << ',' << h.count() << ',' << std::setprecision(1) << total
-          << ',' << std::setprecision(2) << (h.count() ? total / h.count() : 0.0)
-          << ',' << detail::fixed_ns(h.min(), conv, ov);
+          << ',' << std::setprecision(2) << (h.count() ? total / h.count() : 0.0) << ','
+          << detail::fixed_ns(h.min(), conv, ov);
         for (double p : detail::kExportPercentiles)
             f << ',' << detail::fixed_ns(h.percentile(p), conv, ov);
         f << ',' << detail::fixed_ns(h.max(), conv, ov) << '\n';
@@ -127,10 +137,9 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
     std::ofstream f(path);
     if (!f) return false;
     f.imbue(std::locale::classic());
-    f << "{\n  \"mode\": \"" << detail::json_escape(meta.mode)
-      << "\",\n  \"clock\": \"" << detail::json_escape(meta.clock)
-      << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4) << meta.ghz
-      << ",\n  \"overhead_ns\": " << std::setprecision(2) << meta.overhead_ns
+    f << "{\n  \"mode\": \"" << detail::json_escape(meta.mode) << "\",\n  \"clock\": \""
+      << detail::json_escape(meta.clock) << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4)
+      << meta.ghz << ",\n  \"overhead_ns\": " << std::setprecision(2) << meta.overhead_ns
       << ",\n  \"hook_tax_ns\": " << meta.hook_tax_ns << ",\n  \"entries\": [";
     bool first = true;
     for (const auto& e : entries) {
@@ -141,7 +150,8 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
         f << "\n    {\n      \"name\": \"" << detail::json_escape(e.name)
           << "\",\n      \"calls\": " << h.count()
           << ",\n      \"total_ns\": " << std::setprecision(1) << total
-          << ",\n      \"mean_ns\": " << std::setprecision(2) << (h.count() ? total / h.count() : 0.0)
+          << ",\n      \"mean_ns\": " << std::setprecision(2)
+          << (h.count() ? total / h.count() : 0.0)
           << ",\n      \"min_ns\": " << detail::fixed_ns(h.min(), conv, ov)
           << ",\n      \"max_ns\": " << detail::fixed_ns(h.max(), conv, ov)
           << ",\n      \"percentiles_ns\": {";
@@ -149,8 +159,8 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
         for (double p : detail::kExportPercentiles) {
             if (!pfirst) f << ", ";
             pfirst = false;
-            f << '"' << std::defaultfloat << std::setprecision(6) << p << "\": "
-              << std::fixed << std::setprecision(2) << detail::fixed_ns(h.percentile(p), conv, ov);
+            f << '"' << std::defaultfloat << std::setprecision(6) << p << "\": " << std::fixed
+              << std::setprecision(2) << detail::fixed_ns(h.percentile(p), conv, ov);
         }
         f << "},\n      \"buckets\": [";
         detail::write_buckets(f, h, conv, ov);
@@ -181,7 +191,8 @@ inline void write_profile_from_env(const std::vector<ProfileEntry>& entries,
     std::size_t start = 0;
     while (start <= list.size()) {
         std::size_t comma = list.find(',', start);
-        std::string p = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        std::string p =
+            list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
         if (!p.empty()) write_profile(entries, conv, ov, meta, p);
         if (comma == std::string::npos) break;
         start = comma + 1;

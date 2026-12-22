@@ -7,7 +7,13 @@
 #include <string>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 static std::string slurp(const std::string& path) {
     std::ifstream in(path);
@@ -16,10 +22,13 @@ static std::string slurp(const std::string& path) {
     return ss.str();
 }
 
-LAT_NOINLINE void work() { LAT_SCOPE("f(int, \"x\")"); }   // virgül ve tırnak içeren zor isim
+LAT_NOINLINE void work() {
+    LAT_SCOPE("f(int, \"x\")");
+}  // virgül ve tırnak içeren zor isim
 
 int main() {
-    for (int i = 0; i < 1000; ++i) work();
+    for (int i = 0; i < 1000; ++i)
+        work();
 
     const std::string csv = "lat_test_out.csv", json = "lat_test_out.json";
     CHECK(lat::profile_save(csv));
@@ -27,8 +36,11 @@ int main() {
 
     std::string c = slurp(csv);
     CHECK(c.rfind("# mode=scope", 0) == 0);
-    CHECK(c.find("name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n") != std::string::npos);
-    CHECK(c.find("\"f(int, \"\"x\"\")\",1000,") != std::string::npos);   // CSV kaçışı
+    CHECK(
+        c.find(
+            "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n") !=
+        std::string::npos);
+    CHECK(c.find("\"f(int, \"\"x\"\")\",1000,") != std::string::npos);  // CSV kaçışı
 
     std::string j = slurp(json);
     CHECK(j.find("\"mode\": \"scope\"") != std::string::npos);

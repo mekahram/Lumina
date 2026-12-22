@@ -5,9 +5,13 @@
 #include <thread>
 
 static int failures = 0;
-#define CHECK(condition) do { if (!(condition)) { \
-    std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); ++failures; \
-} } while (0)
+#define CHECK(condition)                                                                           \
+    do {                                                                                           \
+        if (!(condition)) {                                                                        \
+            std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition);                      \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 static bool pinned_to(int cpu) {
 #if defined(__linux__)
@@ -16,8 +20,8 @@ static bool pinned_to(int cpu) {
            CPU_COUNT(&mask) == 1 && CPU_ISSET(cpu, &mask);
 #elif defined(_WIN32)
     GROUP_AFFINITY mask{};
-    return GetThreadGroupAffinity(GetCurrentThread(), &mask) &&
-           mask.Group == cpu / 64 && mask.Mask == (KAFFINITY{1} << (cpu % 64));
+    return GetThreadGroupAffinity(GetCurrentThread(), &mask) && mask.Group == cpu / 64 &&
+           mask.Mask == (KAFFINITY{1} << (cpu % 64));
 #elif defined(LAT_VXWORKS_HAS_CPUSET)
     cpuset_t mask;
     return taskCpuAffinityGet(taskIdSelf(), &mask) == OK && CPUSET_ISSET(mask, cpu);
@@ -50,8 +54,8 @@ static void test_environment(int cpu) {
         CHECK(pinned_to(cpu));
     }).join();
     std::thread([cpu] {
-        auto r = lat::run_at_rate("test", 1000.0, 1, [cpu] { CHECK(pinned_to(cpu)); },
-                                  lat::TickConverter(1.0));
+        auto r = lat::run_at_rate(
+            "test", 1000.0, 1, [cpu] { CHECK(pinned_to(cpu)); }, lat::TickConverter(1.0));
         CHECK(r.service->count() == 1);
     }).join();
 

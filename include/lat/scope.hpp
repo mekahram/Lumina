@@ -39,9 +39,9 @@
 #include "export.hpp"
 
 #if defined(_MSC_VER) && !defined(__clang__)
-  #define LAT_NOINLINE __declspec(noinline)
+#define LAT_NOINLINE __declspec(noinline)
 #else
-  #define LAT_NOINLINE __attribute__((noinline))
+#define LAT_NOINLINE __attribute__((noinline))
 #endif
 
 namespace lat {
@@ -68,7 +68,8 @@ public:
         for (std::size_t i = 0; i < names_.size(); ++i)
             if (names_[i] == name) return static_cast<int>(i);
         if (names_.size() >= static_cast<std::size_t>(kMaxSlots)) {
-            std::fprintf(stderr, "lat: slot limiti (%d) doldu, '%s' olculmeyecek\n", kMaxSlots, name);
+            std::fprintf(stderr, "lat: slot limiti (%d) doldu, '%s' olculmeyecek\n", kMaxSlots,
+                         name);
             return -1;
         }
         names_.emplace_back(name);
@@ -136,7 +137,7 @@ public:
         t0_ = Clock::start();
     }
     ~ScopeTimer() {
-        ticks_t t1 = Clock::stop();             // önce saati durdur...
+        ticks_t t1 = Clock::stop();                                  // önce saati durdur...
         if (slot_ >= 0) detail::scope_hist(slot_).record(t1 - t0_);  // ...sonra kaydet
     }
     ScopeTimer(const ScopeTimer&) = delete;
@@ -149,10 +150,10 @@ private:
 
 // Tüm thread'lerin ölçümlerini birleştirip tablo basar. LAT_OUTPUT ortam
 // değişkeni verilmişse sonuçları ayrıca dosyaya yazar.
-inline void profile_report(const TickConverter& conv, const Overhead& ov,
-                           std::FILE* out = stdout) {
+inline void profile_report(const TickConverter& conv, const Overhead& ov, std::FILE* out = stdout) {
     auto entries = detail::ScopeRegistry::get().collect();
-    std::fprintf(out, "\n== lat profil (LAT_SCOPE) | saat: %s, %.3f GHz ==\n", Clock::name, conv.ghz());
+    std::fprintf(out, "\n== lat profil (LAT_SCOPE) | saat: %s, %.3f GHz ==\n", Clock::name,
+                 conv.ghz());
     print_profile(entries, conv, ov.min, out);
     write_profile_from_env(entries, conv, ov.min,
                            ProfileMeta{"scope", Clock::name, conv.ghz(), conv.to_ns(ov.min)});
@@ -176,7 +177,9 @@ inline bool profile_save(const std::string& path) {
 }
 
 // Warm-up sonrası ölçümleri sıfırlamak için.
-inline void profile_reset() { detail::ScopeRegistry::get().reset(); }
+inline void profile_reset() {
+    detail::ScopeRegistry::get().reset();
+}
 
 }  // namespace lat
 
@@ -184,17 +187,17 @@ inline void profile_reset() { detail::ScopeRegistry::get().reset(); }
 #define LAT_CONCAT(a, b) LAT_CONCAT_(a, b)
 
 #if defined(LAT_DISABLE)
-  #define LAT_SCOPE(name) ((void)0)
-  #define LAT_FUNCTION() ((void)0)
+#define LAT_SCOPE(name) ((void)0)
+#define LAT_FUNCTION() ((void)0)
 #elif defined(LAT_TRACE_SCOPES)
-  #define LAT_SCOPE(name) LAT_TRACE_SCOPE(name)
-  #define LAT_FUNCTION() LAT_TRACE_SCOPE(__func__)
+#define LAT_SCOPE(name) LAT_TRACE_SCOPE(name)
+#define LAT_FUNCTION() LAT_TRACE_SCOPE(__func__)
 #else
-  // Not: `name` derleme zamanında sabit bir string literali olmalı; slot
-  // satır başına `static const int` ile ilk geçişte bir kez çözümlenir.
-  #define LAT_SCOPE(name)                                                                  \
-      static const int LAT_CONCAT(lat_slot_, __LINE__) =                                  \
-          ::lat::detail::ScopeRegistry::get().slot_for(name);                              \
-      ::lat::ScopeTimer LAT_CONCAT(lat_timer_, __LINE__)(LAT_CONCAT(lat_slot_, __LINE__))
-  #define LAT_FUNCTION() LAT_SCOPE(__func__)
+// Not: `name` derleme zamanında sabit bir string literali olmalı; slot
+// satır başına `static const int` ile ilk geçişte bir kez çözümlenir.
+#define LAT_SCOPE(name)                                                                            \
+    static const int LAT_CONCAT(lat_slot_, __LINE__) =                                             \
+        ::lat::detail::ScopeRegistry::get().slot_for(name);                                        \
+    ::lat::ScopeTimer LAT_CONCAT(lat_timer_, __LINE__)(LAT_CONCAT(lat_slot_, __LINE__))
+#define LAT_FUNCTION() LAT_SCOPE(__func__)
 #endif

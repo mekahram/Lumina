@@ -19,17 +19,17 @@
 #include <thread>
 
 #if !defined(LAT_FORCE_CHRONO) && (defined(__x86_64__) || defined(_M_X64))
-  #define LAT_CLOCK_X86 1
-  #if defined(_MSC_VER)
-    #include <intrin.h>
-  #else
-    #include <x86intrin.h>
-  #endif
+#define LAT_CLOCK_X86 1
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <x86intrin.h>
+#endif
 // Native MSVC ARM64 does not accept GNU inline assembly. Use steady_clock there.
 #elif !defined(LAT_FORCE_CHRONO) && defined(__aarch64__) && !defined(_MSC_VER)
-  #define LAT_CLOCK_ARM64 1
+#define LAT_CLOCK_ARM64 1
 #else
-  #define LAT_CLOCK_CHRONO 1
+#define LAT_CLOCK_CHRONO 1
 #endif
 
 namespace lat {
@@ -61,7 +61,7 @@ struct Clock {
         return t;
     }
     static inline ticks_t stop() noexcept {
-        unsigned aux;                  // IA32_TSC_AUX: Linux'ta çekirdek (core) id'si
+        unsigned aux;  // IA32_TSC_AUX: Linux'ta çekirdek (core) id'si
         ticks_t t = __rdtscp(&aux);
         _mm_lfence();
         return t;
@@ -86,12 +86,15 @@ struct Clock {
     // silinirdi! (Bunu derleyip disassembly'ye bakarak yakaladık.)
     static inline ticks_t read() noexcept {
         ticks_t t;
-        asm volatile("isb\n\tmrs %0, cntvct_el0\n\tisb" : "=r"(t) :: "memory");
+        asm volatile("isb\n\tmrs %0, cntvct_el0\n\tisb" : "=r"(t)::"memory");
         return t;
     }
     static inline ticks_t start() noexcept { return read(); }
     static inline ticks_t stop() noexcept { return read(); }
-    static inline ticks_t stop(unsigned& aux) noexcept { aux = 0; return read(); }
+    static inline ticks_t stop(unsigned& aux) noexcept {
+        aux = 0;
+        return read();
+    }
 
     // ARM'de sayaç frekansı bir sistem register'ında yazar (Apple M1/M2: 24 MHz,
     // M4: 1 GHz). Kalibrasyona gerek yok. Not: 24 MHz'de 1 tick ≈ 41.7 ns —
@@ -113,7 +116,10 @@ struct Clock {
     }
     static inline ticks_t start() noexcept { return now(); }
     static inline ticks_t stop() noexcept { return now(); }
-    static inline ticks_t stop(unsigned& aux) noexcept { aux = 0; return now(); }
+    static inline ticks_t stop(unsigned& aux) noexcept {
+        aux = 0;
+        return now();
+    }
 
     static constexpr bool needs_calibration = false;
     static double known_ticks_per_ns() noexcept { return 1.0; }  // tick == ns
@@ -159,8 +165,7 @@ private:
 // ---------------------------------------------------------------------------
 inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono::milliseconds(100),
                                int rounds = 3) {
-    if (!Clock::needs_calibration)
-        return TickConverter(Clock::known_ticks_per_ns());
+    if (!Clock::needs_calibration) return TickConverter(Clock::known_ticks_per_ns());
 
     using sc = std::chrono::steady_clock;
     double results[16];
@@ -173,7 +178,8 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
         ticks_t c0 = Clock::start();
         // Uyumak yerine meşgul bekleme (busy-wait): uyku sırasında thread
         // başka çekirdeğe taşınabilir, burada ise kontrol bizde kalır.
-        while (sc::now() - t0 < duration) {}
+        while (sc::now() - t0 < duration) {
+        }
         auto t1 = sc::now();
         ticks_t c1 = Clock::stop();
         double dns = static_cast<double>(
@@ -184,7 +190,9 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
     // küçük dizi için basit insertion sort + medyan
     for (int i = 1; i < rounds; ++i)
         for (int j = i; j > 0 && results[j] < results[j - 1]; --j) {
-            double tmp = results[j]; results[j] = results[j - 1]; results[j - 1] = tmp;
+            double tmp = results[j];
+            results[j] = results[j - 1];
+            results[j - 1] = tmp;
         }
     return TickConverter(results[rounds / 2]);
 }

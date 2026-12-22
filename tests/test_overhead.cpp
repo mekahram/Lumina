@@ -2,7 +2,13 @@
 #include <cstdio>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 int main() {
     auto conv = lat::calibrate(std::chrono::milliseconds(50));
@@ -24,9 +30,9 @@ int main() {
         auto b = lat::Clock::stop();
         h.record(ov.correct(b - a));
     }
-    std::printf("vergi: min %.1f ns, p50 %.1f ns, p99 %.1f ns | düzeltilmiş boş ölçüm p50 = %.1f ns\n",
-                conv.to_ns(ov.min), conv.to_ns(ov.p50), conv.to_ns(ov.p99),
-                conv.to_ns(h.percentile(50)));
+    std::printf(
+        "vergi: min %.1f ns, p50 %.1f ns, p99 %.1f ns | düzeltilmiş boş ölçüm p50 = %.1f ns\n",
+        conv.to_ns(ov.min), conv.to_ns(ov.p50), conv.to_ns(ov.p99), conv.to_ns(h.percentile(50)));
     // Düzeltilmiş en küçük değer, verginin kendi oynaklığından (p99 - min)
     // küçük olmalı. (== 0 beklemek gürültülü CI makinelerinde tutmuyor:
     // ikinci turun en iyi ölçümü ilk turunkine hiç denk gelmeyebilir.)

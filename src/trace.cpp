@@ -11,8 +11,8 @@
 namespace lat {
 namespace {
 using profiler::detail::Kind;
-using profiler::detail::Token;
 using profiler::detail::Resolver;
+using profiler::detail::Token;
 
 struct Slot {
     const char* name = nullptr;
@@ -60,7 +60,7 @@ std::uint64_t generation = 0;
 std::atomic<std::uint64_t> epoch{0};
 #ifdef LAT_REALTIME_SAFE
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free &&
-              std::atomic<std::size_t>::is_always_lock_free,
+                  std::atomic<std::size_t>::is_always_lock_free,
               "Bounded recording requires lock-free epoch and registration counters");
 #endif
 bool stopped = true;
@@ -138,7 +138,8 @@ bool initialize(Config c) {
     Control guard;
     if (!stopped || !c.max_threads || !c.max_functions || !c.max_stack_depth ||
         !c.events_per_thread || c.max_threads > UINT32_MAX || c.max_functions > UINT32_MAX ||
-        c.max_stack_depth > UINT32_MAX) return false;
+        c.max_stack_depth > UINT32_MAX)
+        return false;
     std::size_t remaining = c.memory_limit;
     auto reserve = [&](std::size_t n, std::size_t bytes) {
         if (n > remaining / bytes / c.max_threads) return false;
@@ -150,7 +151,8 @@ bool initialize(Config c) {
         return false;
     std::unique_ptr<Lane[]> lanes(new (std::nothrow) Lane[c.max_threads]{});
     std::unique_ptr<Slot[]> slots(new (std::nothrow) Slot[c.max_threads * c.max_functions]{});
-    std::unique_ptr<Event[]> events(new (std::nothrow) Event[c.max_threads * c.events_per_thread]{});
+    std::unique_ptr<Event[]> events(new (std::nothrow)
+                                        Event[c.max_threads * c.events_per_thread]{});
     std::unique_ptr<Frame[]> frames(new (std::nothrow) Frame[c.max_threads * c.max_stack_depth]{});
     if (!lanes || !slots || !events || !frames) return false;
     for (std::size_t i = 0; i < c.max_threads; ++i) {
@@ -186,10 +188,14 @@ namespace profiler {
 // A hook in a constructor would push a frame underneath the span it starts.
 Scope::Scope(const char* name, std::chrono::nanoseconds budget) noexcept
     : token_(detail::enter(name, budget.count() > 0 ? budget.count() : 0, detail::Kind::scope)) {}
-Scope::~Scope() { detail::leave(token_); }
+Scope::~Scope() {
+    detail::leave(token_);
+}
 detail::MetricSpan::MetricSpan(const char* name, Kind kind) noexcept
     : token(enter(name, 0, kind)) {}
-detail::MetricSpan::~MetricSpan() { leave(token, value); }
+detail::MetricSpan::~MetricSpan() {
+    leave(token, value);
+}
 
 bool start() {
     Control guard;
@@ -200,10 +206,19 @@ bool start() {
     epoch.fetch_add(1);
     return true;
 }
-bool running() noexcept { return (epoch.load(std::memory_order_acquire) & 1) != 0; }
-void pause() noexcept { if (running()) epoch.fetch_add(1); }
-void resume() noexcept { if (!stopped && !running()) epoch.fetch_add(1); }
-void stop() noexcept { pause(); stopped = true; }
+bool running() noexcept {
+    return (epoch.load(std::memory_order_acquire) & 1) != 0;
+}
+void pause() noexcept {
+    if (running()) epoch.fetch_add(1);
+}
+void resume() noexcept {
+    if (!stopped && !running()) epoch.fetch_add(1);
+}
+void stop() noexcept {
+    pause();
+    stopped = true;
+}
 void reset() {
     Control guard;
     if (!generation) return;
@@ -212,7 +227,9 @@ void reset() {
     clear_capture();
     if (active) resume();
 }
-std::size_t storage_bytes() noexcept { return recorder.bytes; }
+std::size_t storage_bytes() noexcept {
+    return recorder.bytes;
+}
 
 namespace detail {
 std::uint64_t capture_epoch() noexcept {
@@ -262,8 +279,8 @@ void leave(Token token, std::uint64_t value) noexcept {
     if (event.cpu != event.end_cpu) ++lane->migrations;
     if (frame.output) *frame.output = event;
     auto& slot = lane->slots[event.slot];
-    auto ns = static_cast<std::uint64_t>(recorder.clock.to_ns(event.end > event.start ?
-                                                              event.end - event.start : 0));
+    auto ns = static_cast<std::uint64_t>(
+        recorder.clock.to_ns(event.end > event.start ? event.end - event.start : 0));
     if (slot.kind == Kind::period) {
         ns = value > slot.budget ? value - slot.budget : slot.budget - value;
         slot.violations += value > slot.budget;
@@ -292,7 +309,8 @@ bool hook(void* fn, bool entering, Resolver resolver) noexcept {
     if (entering) {
         auto t = enter(nullptr, 0, Kind::function, fn);
         if (t.epoch) local->resolver = resolver;
-    } else if (local && local_generation == generation && local->epoch == epoch.load() && local->depth) {
+    } else if (local && local_generation == generation && local->epoch == epoch.load() &&
+               local->depth) {
         auto d = local->depth - 1;
         if (d < recorder.config.max_stack_depth) {
             auto index = local->stack[d].event.slot;
@@ -305,7 +323,6 @@ bool hook(void* fn, bool entering, Resolver resolver) noexcept {
 }  // namespace detail
 }  // namespace profiler
 }  // namespace lat
-
 
 namespace lat::profiler {
 namespace {
@@ -324,22 +341,24 @@ std::uint64_t ns(ticks_t ticks) {
 bool save(const std::string& path) {
     Control guard;
     if (!generation || running()) return false;
-    const bool binary = path.size() >= 4 && path.compare(path.size()-4, 4, ".lat") == 0;
+    const bool binary = path.size() >= 4 && path.compare(path.size() - 4, 4, ".lat") == 0;
     auto& r = recorder;
     const auto threads = std::min(r.claimed.load(), r.config.max_threads);
     std::ostringstream meta;
     meta.imbue(std::locale::classic());
     meta << "{\"mode\":\"trace\",\"version\":1,\"clock\":" << quote(Clock::name)
-         << ",\"resolution_ns\":" << r.clock.to_ns(1.0)
-         << ",\"overhead_ns\":" << r.overhead << ",\"storage_bytes\":" << r.bytes
-         << ",\"rejected\":" << r.rejected.load() << ",\"threads\":[";
-    const char* kinds[] = {"scope", "function", "period", "allocation", "release", "lock", "sample", "counter"};
+         << ",\"resolution_ns\":" << r.clock.to_ns(1.0) << ",\"overhead_ns\":" << r.overhead
+         << ",\"storage_bytes\":" << r.bytes << ",\"rejected\":" << r.rejected.load()
+         << ",\"threads\":[";
+    const char* kinds[] = {"scope",   "function", "period", "allocation",
+                           "release", "lock",     "sample", "counter"};
     std::vector<bool> visible(threads * r.config.max_functions);
     for (std::size_t i = 0; i < threads; ++i) {
         auto& lane = r.lanes[i];
         if (i) meta << ',';
         std::size_t unfinished = 0;
-        for (std::size_t j = 0; j < lane.used; ++j) unfinished += lane.events[j].end == 0;
+        for (std::size_t j = 0; j < lane.used; ++j)
+            unfinished += lane.events[j].end == 0;
         meta << "{\"id\":" << i << ",\"name\":" << quote(lane.name)
              << ",\"dropped\":" << lane.dropped << ",\"overflow\":" << lane.overflow
              << ",\"incomplete\":" << unfinished << ",\"migrations\":" << lane.migrations
@@ -362,7 +381,8 @@ bool save(const std::string& path) {
                  << ",\"p50_ns\":" << h.percentile(50) << ",\"p99_ns\":" << h.percentile(99)
                  << ",\"max_ns\":" << h.max();
             if (s.kind == Kind::period)
-                meta << ",\"interval_min_ns\":" << s.interval_min << ",\"interval_max_ns\":" << s.interval_max;
+                meta << ",\"interval_min_ns\":" << s.interval_min
+                     << ",\"interval_max_ns\":" << s.interval_max;
             meta << '}';
         }
         meta << "]}";
@@ -388,22 +408,27 @@ bool save(const std::string& path) {
         std::vector<std::size_t> ancestors;
         for (std::size_t j = 0; j < lane.used; ++j) {
             const auto& e = lane.events[j];
-            while (!ancestors.empty() && ancestors.back() >= e.depth) ancestors.pop_back();
+            while (!ancestors.empty() && ancestors.back() >= e.depth)
+                ancestors.pop_back();
             if (!e.end || !visible[i * r.config.max_functions + e.slot]) continue;
             const auto depth = ancestors.size();
             ancestors.push_back(e.depth);
             auto start = ns(e.start > r.origin ? e.start - r.origin : 0);
             auto duration = ns(e.end > e.start ? e.end - e.start : 0);
             if (binary) {
-                number(out, i, 4); number(out, e.slot, 4);
-                number(out, start, 8); number(out, duration, 8);
-                number(out, depth, 4); number(out, e.cpu, 4);
-                number(out, e.end_cpu, 4); number(out, e.value, 8);
+                number(out, i, 4);
+                number(out, e.slot, 4);
+                number(out, start, 8);
+                number(out, duration, 8);
+                number(out, depth, 4);
+                number(out, e.cpu, 4);
+                number(out, e.end_cpu, 4);
+                number(out, e.value, 8);
             } else {
                 if (!first) out << ',';
                 first = false;
-                out << '[' << i << ',' << e.slot << ',' << start << ',' << duration << ','
-                    << depth << ',' << e.cpu << ',' << e.end_cpu << ',' << e.value << ']';
+                out << '[' << i << ',' << e.slot << ',' << start << ',' << duration << ',' << depth
+                    << ',' << e.cpu << ',' << e.end_cpu << ',' << e.value << ']';
             }
         }
     }

@@ -8,7 +8,13 @@
 #include <string>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 static std::string slurp(const std::string& path) {
     std::ifstream in(path);
@@ -22,7 +28,8 @@ static std::string slurp(const std::string& path) {
 LAT_NOINLINE int lat_test_leaf(int x) {
     std::uint64_t v = static_cast<std::uint64_t>(x) + 1ULL;
     lat::do_not_optimize(v);
-    for (int i = 0; i < 40; ++i) v = (v ^ (v >> 29)) * 6364136223846793005ULL;
+    for (int i = 0; i < 40; ++i)
+        v = (v ^ (v >> 29)) * 6364136223846793005ULL;
     lat::do_not_optimize(v);
     return static_cast<int>(v & 0xFFFFULL);
 }
@@ -45,7 +52,8 @@ int main() {
     }
 #endif
     int acc = 0;
-    for (int i = 0; i < 500; ++i) acc += lat_test_parent(i);
+    for (int i = 0; i < 500; ++i)
+        acc += lat_test_parent(i);
     lat::do_not_optimize(acc);
 
     const std::string json = "lat_test_instr.json";
@@ -74,8 +82,8 @@ int main() {
         const auto pos = j.find("\"name\": \"" + name + "(int)\"");
         if (pos == std::string::npos) return false;
         const auto calls = j.find("\"calls\": ", pos);
-        return calls < j.find('}', pos) &&
-               j.compare(calls, j.find(',', calls) - calls, "\"calls\": " + std::to_string(expected)) == 0;
+        return calls < j.find('}', pos) && j.compare(calls, j.find(',', calls) - calls,
+                                                     "\"calls\": " + std::to_string(expected)) == 0;
     };
     CHECK(has_count("lat_test_parent", 500));
     CHECK(has_count("lat_test_leaf", 1000));

@@ -26,16 +26,13 @@
 
 namespace lat {
 
-template <unsigned SubBucketBits = 4>
-class TimeSeries {
+template <unsigned SubBucketBits = 4> class TimeSeries {
 public:
     using SliceHist = Histogram<SubBucketBits>;
 
     TimeSeries(std::string name, const TickConverter& conv, double slice_ms = 50.0,
                std::size_t max_slices = 256, const Overhead& ov = {})
-        : name_(std::move(name)),
-          conv_(conv),
-          ov_(ov),
+        : name_(std::move(name)), conv_(conv), ov_(ov),
           slice_ms_(slice_ms > 0.0 && std::isfinite(slice_ms) ? slice_ms : 50.0),
           slice_ticks_(std::max<ticks_t>(1, conv.from_ns(slice_ms_ * 1e6))),
           slices_(std::max<std::size_t>(1, max_slices)) {}
@@ -70,7 +67,8 @@ public:
     void record(ticks_t duration) noexcept { record(Clock::stop(), duration); }
 
     void reset() noexcept {
-        for (std::size_t i = 0; i < active_slices_; ++i) slices_[i].reset();
+        for (std::size_t i = 0; i < active_slices_; ++i)
+            slices_[i].reset();
         active_slices_ = 0;
         dropped_ = 0;
         started_ = false;
@@ -89,7 +87,8 @@ public:
     // Tüm dilimleri tek bir toplam histograma indirger (toplam çağrı kontrolü vb.).
     std::uint64_t total_calls() const noexcept {
         std::uint64_t sum = 0;
-        for (std::size_t i = 0; i < active_slices_; ++i) sum += slices_[i].count();
+        for (std::size_t i = 0; i < active_slices_; ++i)
+            sum += slices_[i].count();
         return sum;
     }
 
@@ -122,9 +121,8 @@ inline bool write_timeseries_json(const TimeSeries<S>& ts, const std::string& pa
         const auto& h = ts.slice(i);
         if (i) f << ',';
         f << "\n    {\n      \"t_ms\": " << std::setprecision(3) << i * ts.slice_ms()
-          << ",\n      \"calls\": " << h.count()
-          << ",\n      \"min_ns\": " << std::setprecision(2) << conv.to_ns(h.min())
-          << ",\n      \"mean_ns\": " << conv.to_ns(h.mean())
+          << ",\n      \"calls\": " << h.count() << ",\n      \"min_ns\": " << std::setprecision(2)
+          << conv.to_ns(h.min()) << ",\n      \"mean_ns\": " << conv.to_ns(h.mean())
           << ",\n      \"p50_ns\": " << conv.to_ns(h.percentile(50.0))
           << ",\n      \"p90_ns\": " << conv.to_ns(h.percentile(90.0))
           << ",\n      \"p99_ns\": " << conv.to_ns(h.percentile(99.0))
@@ -144,19 +142,19 @@ inline bool write_timeseries_json(const TimeSeries<S>& ts, const std::string& pa
 template <unsigned S>
 inline void report_timeseries(const TimeSeries<S>& ts, std::FILE* out = stdout) {
     const auto& conv = ts.converter();
-    std::fprintf(out,
-                 "\n== lat zaman serisi: %s | %zu dilim (%.1f ms) | toplam %llu olcum ==\n",
+    std::fprintf(out, "\n== lat zaman serisi: %s | %zu dilim (%.1f ms) | toplam %llu olcum ==\n",
                  ts.name().c_str(), ts.slice_count(), ts.slice_ms(),
                  static_cast<unsigned long long>(ts.total_calls()));
-    std::fprintf(out, "%10s %10s %10s %10s %10s %10s\n", "t(ms)", "adet", "p50", "p99", "p99.9", "max");
+    std::fprintf(out, "%10s %10s %10s %10s %10s %10s\n", "t(ms)", "adet", "p50", "p99", "p99.9",
+                 "max");
     std::size_t step = ts.slice_count() > 20 ? (ts.slice_count() + 19) / 20 : 1;
     for (std::size_t i = 0; i < ts.slice_count(); i += step) {
         const auto& h = ts.slice(i);
         std::fprintf(out, "%10.1f %10llu %10.1f %10.1f %10.1f %10.1f   (ns)\n",
                      static_cast<double>(i) * ts.slice_ms(),
-                     static_cast<unsigned long long>(h.count()),
-                     conv.to_ns(h.percentile(50.0)), conv.to_ns(h.percentile(99.0)),
-                     conv.to_ns(h.percentile(99.9)), conv.to_ns(h.max()));
+                     static_cast<unsigned long long>(h.count()), conv.to_ns(h.percentile(50.0)),
+                     conv.to_ns(h.percentile(99.0)), conv.to_ns(h.percentile(99.9)),
+                     conv.to_ns(h.max()));
     }
     if (ts.dropped()) {
         std::fprintf(out, "(%llu olcum max_slices siniri nedeniyle atlandi)\n",

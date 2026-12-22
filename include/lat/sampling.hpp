@@ -6,8 +6,7 @@
 namespace lat {
 // One non-reentrant producer per buffer. Drain only after stopping the source.
 // Compile the callback without function instrumentation, including in Mode B.
-template<std::size_t Capacity, std::size_t Depth = 1>
-class SampleBuffer {
+template <std::size_t Capacity, std::size_t Depth = 1> class SampleBuffer {
     static_assert(Capacity && Depth, "Sample buffer dimensions must be positive");
     struct Sample {
         std::uintptr_t frames[Depth];
@@ -16,10 +15,9 @@ class SampleBuffer {
     };
     Sample samples_[Capacity]{};
     std::size_t used_ = 0, lost_ = 0, truncated_ = 0;
+
 public:
-    bool record_pc(std::uintptr_t pc, int cpu = -1) noexcept {
-        return record(&pc, 1, cpu);
-    }
+    bool record_pc(std::uintptr_t pc, int cpu = -1) noexcept { return record(&pc, 1, cpu); }
     bool record(const std::uintptr_t* root_to_leaf, std::size_t n, int cpu = -1) noexcept {
         if (!root_to_leaf || !n || used_ == Capacity) {
             ++lost_;
@@ -33,7 +31,8 @@ public:
         }
         sample.cpu = cpu;
         sample.size = n;
-        for (std::size_t j = 0; j < n; ++j) sample.frames[j] = root_to_leaf[j];
+        for (std::size_t j = 0; j < n; ++j)
+            sample.frames[j] = root_to_leaf[j];
         return true;
     }
     std::size_t size() const noexcept { return used_; }
@@ -48,7 +47,8 @@ public:
             const auto& s = samples_[i];
             std::fprintf(out, "%d,", s.cpu);
             for (std::size_t j = 0; j < s.size; ++j)
-                std::fprintf(out, "%s0x%llx", j ? ";" : "", static_cast<unsigned long long>(s.frames[j]));
+                std::fprintf(out, "%s0x%llx", j ? ";" : "",
+                             static_cast<unsigned long long>(s.frames[j]));
             std::fprintf(out, ",1\n");
         }
         bool ok = !std::ferror(out);

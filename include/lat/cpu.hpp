@@ -20,35 +20,35 @@
 #pragma once
 
 #if defined(_WIN32)
-  #ifndef NOMINMAX
-    #define NOMINMAX
-    #define LAT_UNDEF_NOMINMAX
-  #endif
-  #include <windows.h>
-  #ifdef LAT_UNDEF_NOMINMAX
-    #undef NOMINMAX
-    #undef LAT_UNDEF_NOMINMAX
-  #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#define LAT_UNDEF_NOMINMAX
+#endif
+#include <windows.h>
+#ifdef LAT_UNDEF_NOMINMAX
+#undef NOMINMAX
+#undef LAT_UNDEF_NOMINMAX
+#endif
 #elif defined(__linux__)
-  #ifndef _GNU_SOURCE
-    #define _GNU_SOURCE
-  #endif
-  #include <pthread.h>
-  #include <sched.h>
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <pthread.h>
+#include <sched.h>
 #elif defined(__APPLE__)
-  #include <pthread.h>
-  #include <pthread/qos.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #elif defined(__VXWORKS__) || defined(__vxworks)
-  #include <vxWorks.h>
-  #include <taskLib.h>
-  #if defined(_WRS_CONFIG_SMP) && __has_include(<cpuset.h>)
-    #include <cpuset.h>
-    #define LAT_VXWORKS_HAS_CPUSET 1
-  #endif
-  #if defined(_WRS_KERNEL) && defined(LAT_VXWORKS_HAS_CPUSET) && __has_include(<vxCpuLib.h>)
-    #include <vxCpuLib.h>
-    #define LAT_VXWORKS_HAS_CPU_INDEX 1
-  #endif
+#include <vxWorks.h>
+#include <taskLib.h>
+#if defined(_WRS_CONFIG_SMP) && __has_include(<cpuset.h>)
+#include <cpuset.h>
+#define LAT_VXWORKS_HAS_CPUSET 1
+#endif
+#if defined(_WRS_KERNEL) && defined(LAT_VXWORKS_HAS_CPUSET) && __has_include(<vxCpuLib.h>)
+#include <vxCpuLib.h>
+#define LAT_VXWORKS_HAS_CPU_INDEX 1
+#endif
 #endif
 
 #include <climits>
@@ -147,7 +147,9 @@ inline int prepare_measurement_thread(int cpu = -1) noexcept {
         if (std::strcmp(setting, "current") == 0) {
             cpu = current_cpu();
             if (cpu < 0) {
-                std::fprintf(stderr, "lat: LAT_PIN_CPU=current requires a readable CPU ID, affinity unchanged\n");
+                std::fprintf(
+                    stderr,
+                    "lat: LAT_PIN_CPU=current requires a readable CPU ID, affinity unchanged\n");
                 return -1;
             }
         } else {
@@ -155,7 +157,8 @@ inline int prepare_measurement_thread(int cpu = -1) noexcept {
             for (const char* p = setting; *p; ++p) {
                 const int digit = *p - '0';
                 if (digit < 0 || digit > 9 || cpu > (INT_MAX - digit) / 10) {
-                    std::fprintf(stderr, "lat: LAT_PIN_CPU must be a nonnegative integer or current, affinity unchanged\n");
+                    std::fprintf(stderr, "lat: LAT_PIN_CPU must be a nonnegative integer or "
+                                         "current, affinity unchanged\n");
                     return -1;
                 }
                 cpu = cpu * 10 + digit;
@@ -163,7 +166,9 @@ inline int prepare_measurement_thread(int cpu = -1) noexcept {
         }
     }
     if (pin_to_cpu(cpu)) return cpu;
-    std::fprintf(stderr, "lat: could not pin this thread to CPU %d, continuing with existing affinity\n", cpu);
+    std::fprintf(stderr,
+                 "lat: could not pin this thread to CPU %d, continuing with existing affinity\n",
+                 cpu);
     return -1;
 }
 

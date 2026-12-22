@@ -2,11 +2,17 @@
 #include <fstream>
 #include <sstream>
 
-__attribute__((noinline)) int traced_leaf(int n) { return n + 1; }
-__attribute__((noinline)) int skipped_leaf(int n) { return n + 2; }
-namespace hidden {
-__attribute__((noinline)) int wrapper(int n) { return traced_leaf(n) + 1; }
+__attribute__((noinline)) int traced_leaf(int n) {
+    return n + 1;
 }
+__attribute__((noinline)) int skipped_leaf(int n) {
+    return n + 2;
+}
+namespace hidden {
+__attribute__((noinline)) int wrapper(int n) {
+    return traced_leaf(n) + 1;
+}
+}  // namespace hidden
 
 int main() {
     if (!lat::profiler::start()) return 1;
@@ -29,9 +35,12 @@ int main() {
     // column is the exported depth, independent of sparse function slot IDs.
     const auto text = s.str();
     auto pos = text.rfind('[');
-    for (int j = 0; j < 4 && pos != std::string::npos; ++j) pos = text.find(',', pos+1);
+    for (int j = 0; j < 4 && pos != std::string::npos; ++j)
+        pos = text.find(',', pos + 1);
     if (pos == std::string::npos || text.compare(pos, 3, ",0,") != 0) return 1;
-    return i != 8 || text.find("hidden::wrapper") != std::string::npos || text.find("\"incomplete\":0") == std::string::npos ||
-           text.find("manual") == std::string::npos || text.find("traced_leaf(int)") == std::string::npos ||
+    return i != 8 || text.find("hidden::wrapper") != std::string::npos ||
+           text.find("\"incomplete\":0") == std::string::npos ||
+           text.find("manual") == std::string::npos ||
+           text.find("traced_leaf(int)") == std::string::npos ||
            text.find("skipped_leaf") != std::string::npos;
 }

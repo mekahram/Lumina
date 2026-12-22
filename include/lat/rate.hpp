@@ -34,9 +34,9 @@ struct RateResult {
     std::unique_ptr<Histogram<>> service;   // CO'ya kör (naive)
     std::unique_ptr<Histogram<>> response;  // planlanan başlangıçtan (doğru)
     double target_per_sec = 0;
-    double achieved_per_sec = 0;            // hedefe ulaşılamadıysa sistem doymuştur
-    ticks_t max_lag = 0;                    // en büyük gecikme (planlanandan sonra başlama)
-    ticks_t overhead_ticks = 0;             // ölçümlerden düşülen saat vergisi
+    double achieved_per_sec = 0;  // hedefe ulaşılamadıysa sistem doymuştur
+    ticks_t max_lag = 0;          // en büyük gecikme (planlanandan sonra başlama)
+    ticks_t overhead_ticks = 0;   // ölçümlerden düşülen saat vergisi
 };
 
 // fn'i saniyede `per_sec` kez, toplam `count` kez çalıştırır.
@@ -45,8 +45,13 @@ struct RateResult {
 template <class F>
 RateResult run_at_rate(std::string name, double per_sec, long count, F&& fn,
                        const TickConverter& conv, const Overhead& ov = {}) {
-    RateResult r{std::move(name), std::make_unique<Histogram<>>(), std::make_unique<Histogram<>>(),
-                 per_sec, 0, 0, ov.min};
+    RateResult r{std::move(name),
+                 std::make_unique<Histogram<>>(),
+                 std::make_unique<Histogram<>>(),
+                 per_sec,
+                 0,
+                 0,
+                 ov.min};
     if (!std::isfinite(per_sec) || per_sec <= 0.0 || count <= 0 || conv.ticks_per_ns() <= 0.0)
         return r;
     const double interval_ticks = conv.ticks_per_ns() * 1e9 / per_sec;
@@ -63,7 +68,8 @@ RateResult run_at_rate(std::string name, double per_sec, long count, F&& fn,
         // double ile biriktiriyoruz ki yuvarlama hatası birikmesin.
         const ticks_t intended = t0 + static_cast<ticks_t>(static_cast<double>(i) * interval_ticks);
         ticks_t now = Clock::start();
-        while (now < intended) now = Clock::start();   // zamanı gelene kadar bekle
+        while (now < intended)
+            now = Clock::start();  // zamanı gelene kadar bekle
         if (now - intended > r.max_lag) r.max_lag = now - intended;
 
         fn();
@@ -87,8 +93,9 @@ inline void report_rate(const RateResult& r, const TickConverter& conv, std::FIL
     std::vector<ProfileEntry> entries;
     entries.push_back({r.name + " / service", std::make_unique<Histogram<>>(*r.service)});
     entries.push_back({r.name + " / response", std::make_unique<Histogram<>>(*r.response)});
-    write_profile_from_env(entries, conv, 0,
-                           ProfileMeta{"rate", Clock::name, conv.ghz(), conv.to_ns(r.overhead_ticks)});
+    write_profile_from_env(
+        entries, conv, 0,
+        ProfileMeta{"rate", Clock::name, conv.ghz(), conv.to_ns(r.overhead_ticks)});
 }
 
 }  // namespace lat

@@ -9,8 +9,12 @@ int read_value(const std::vector<int>& values);
 static int enters = 0;
 static int exits = 0;
 
-extern "C" void __cyg_profile_func_enter(void*, void*) { ++enters; }
-extern "C" void __cyg_profile_func_exit(void*, void*) { ++exits; }
+extern "C" void __cyg_profile_func_enter(void*, void*) {
+    ++enters;
+}
+extern "C" void __cyg_profile_func_exit(void*, void*) {
+    ++exits;
+}
 
 int main(int argc, char** argv) {
     if (argc != 2) return 1;

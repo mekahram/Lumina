@@ -9,7 +9,13 @@
 #include <vector>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 using H = lat::Histogram<7>;
 
@@ -25,7 +31,10 @@ int main() {
     // 1) Kovalar boşluksuz ve örtüşmesiz: her kova bir öncekinin bittiği yerden başlar.
     bool contiguous = true;
     for (std::size_t i = 1; i < H::kBucketCount; ++i)
-        if (H::lowest_of(i) != H::highest_of(i - 1) + 1) { contiguous = false; break; }
+        if (H::lowest_of(i) != H::highest_of(i - 1) + 1) {
+            contiguous = false;
+            break;
+        }
     CHECK(contiguous);
     CHECK(H::lowest_of(0) == 0);
     CHECK(H::highest_of(H::kBucketCount - 1) == ~std::uint64_t{0});
@@ -36,7 +45,10 @@ int main() {
     for (int i = 0; i < 1000000; ++i) {
         std::uint64_t v = rng() >> (rng() % 64);
         std::size_t idx = H::index_of(v);
-        if (v < H::lowest_of(idx) || v > H::highest_of(idx)) { in_range = false; break; }
+        if (v < H::lowest_of(idx) || v > H::highest_of(idx)) {
+            in_range = false;
+            break;
+        }
     }
     CHECK(in_range);
     CHECK(H::index_of(~std::uint64_t{0}) == H::kBucketCount - 1);
@@ -50,7 +62,8 @@ int main() {
     CHECK(boundary.percentile(std::numeric_limits<double>::quiet_NaN()) == 10);
 
     auto small = std::make_unique<H>();
-    for (std::uint64_t v = 1; v <= 100; ++v) small->record(v);
+    for (std::uint64_t v = 1; v <= 100; ++v)
+        small->record(v);
     CHECK(small->percentile(50) == 50);
     CHECK(small->percentile(99) == 99);
     CHECK(small->percentile(100) == 100);
@@ -74,9 +87,11 @@ int main() {
     std::sort(all.begin(), all.end());
     for (double p : {1.0, 50.0, 90.0, 99.0, 99.9, 99.99, 99.999}) {
         std::uint64_t got = h->percentile(p), want = ref_percentile(all, p);
-        double rel = (static_cast<double>(got) - static_cast<double>(want)) / static_cast<double>(want);
+        double rel =
+            (static_cast<double>(got) - static_cast<double>(want)) / static_cast<double>(want);
         std::printf("p%-7g gerçek %8llu  histogram %8llu  hata %+.3f%%\n", p,
-                    static_cast<unsigned long long>(want), static_cast<unsigned long long>(got), rel * 100);
+                    static_cast<unsigned long long>(want), static_cast<unsigned long long>(got),
+                    rel * 100);
         CHECK(got >= want);
         CHECK(rel <= H::kMaxRelativeError);
     }
@@ -84,10 +99,12 @@ int main() {
 
     // 5) merge: iki yarıyı birleştirmek tek histogramla aynı sonucu vermeli.
     auto a = std::make_unique<H>(), b = std::make_unique<H>();
-    for (std::size_t i = 0; i < all.size(); ++i) (i % 2 ? *a : *b).record(all[i]);
+    for (std::size_t i = 0; i < all.size(); ++i)
+        (i % 2 ? *a : *b).record(all[i]);
     a->merge(*b);
     CHECK(a->count() == h->count());
-    for (double p : {50.0, 99.0, 99.99}) CHECK(a->percentile(p) == h->percentile(p));
+    for (double p : {50.0, 99.0, 99.99})
+        CHECK(a->percentile(p) == h->percentile(p));
 
     // 6) Boş histogram ve record_n(v, 0) çökmemeli / min-max'ı bozmamalı.
     auto large = std::make_unique<lat::Histogram<16>>();

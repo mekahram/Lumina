@@ -71,8 +71,8 @@ inline void print_profile(std::vector<ProfileEntry>& entries, const TickConverte
         return total_ns(*a.hist) > total_ns(*b.hist);
     });
 
-    std::fprintf(out, "%-36s %10s %11s %9s %9s %9s %10s\n", "isim", "cagri", "toplam(ms)",
-                 "p50", "p99", "p99.9", "max");
+    std::fprintf(out, "%-36s %10s %11s %9s %9s %9s %10s\n", "isim", "cagri", "toplam(ms)", "p50",
+                 "p99", "p99.9", "max");
     std::size_t rows = 0;
     for (auto& e : entries) {
         if (rows++ == max_rows) {

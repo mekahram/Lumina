@@ -4,7 +4,8 @@
 using namespace std::chrono_literals;
 
 int main() {
-    if (!lat::initialize() || !lat::set_thread_name("Market data") || !lat::profiler::start()) return 1;
+    if (!lat::initialize() || !lat::set_thread_name("Market data") || !lat::profiler::start())
+        return 1;
     lat::ProfiledMutex queue("Shared feed");
     auto process = [&](bool producer) {
         lat::PeriodicMonitor loop("Update period", 1ms);

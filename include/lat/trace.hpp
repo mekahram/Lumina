@@ -31,10 +31,23 @@ bool save(const std::string& path);
 std::size_t storage_bytes() noexcept;
 
 namespace detail {
-enum class Kind : unsigned char { scope, function, period, allocation, release, lock, sample, counter };
-struct Token { std::uint64_t epoch; std::size_t depth; };
+enum class Kind : unsigned char {
+    scope,
+    function,
+    period,
+    allocation,
+    release,
+    lock,
+    sample,
+    counter
+};
+struct Token {
+    std::uint64_t epoch;
+    std::size_t depth;
+};
 std::uint64_t capture_epoch() noexcept;
-Token enter(const char* name, std::uint64_t budget_ns, Kind kind, const void* fn = nullptr) noexcept;
+Token enter(const char* name, std::uint64_t budget_ns, Kind kind,
+            const void* fn = nullptr) noexcept;
 void leave(Token token, std::uint64_t value = 0) noexcept;
 void point(const char* name, Kind kind, std::uint64_t value, std::uint64_t budget_ns = 0) noexcept;
 
@@ -57,6 +70,7 @@ bool managed() noexcept;
 // Names are borrowed until save(). Use string literals or other stable storage.
 class Scope {
     detail::Token token_;
+
 public:
     explicit Scope(const char* name, std::chrono::nanoseconds budget = {}) noexcept;
     ~Scope();
@@ -66,12 +80,13 @@ public:
 }  // namespace profiler
 }  // namespace lat
 
-#define LAT_TRACE_JOIN_IMPL(a,b) a##b
-#define LAT_TRACE_JOIN(a,b) LAT_TRACE_JOIN_IMPL(a,b)
+#define LAT_TRACE_JOIN_IMPL(a, b) a##b
+#define LAT_TRACE_JOIN(a, b) LAT_TRACE_JOIN_IMPL(a, b)
 #if defined(LAT_DISABLE)
 #define LAT_TRACE_SCOPE(name) ((void)0)
 #define LAT_SCOPE_BUDGET(name, budget) ((void)0)
 #else
 #define LAT_TRACE_SCOPE(name) ::lat::profiler::Scope LAT_TRACE_JOIN(lat_trace_, __LINE__)(name)
-#define LAT_SCOPE_BUDGET(name, budget) ::lat::profiler::Scope LAT_TRACE_JOIN(lat_trace_, __LINE__)(name, budget)
+#define LAT_SCOPE_BUDGET(name, budget)                                                             \
+    ::lat::profiler::Scope LAT_TRACE_JOIN(lat_trace_, __LINE__)(name, budget)
 #endif

@@ -22,7 +22,7 @@
 #include <limits>
 
 #if defined(_MSC_VER) && !defined(__clang__)
-  #include <intrin.h>
+#include <intrin.h>
 #endif
 
 namespace lat {
@@ -40,13 +40,12 @@ inline unsigned msb_index(std::uint64_t v) noexcept {
 }
 }  // namespace detail
 
-template <unsigned SubBucketBits = 7>
-class Histogram {
+template <unsigned SubBucketBits = 7> class Histogram {
     static_assert(SubBucketBits >= 1 && SubBucketBits <= 16, "SubBucketBits 1..16 olmalı");
 
 public:
     static constexpr unsigned kS = SubBucketBits;
-    static constexpr std::uint64_t kSubCount = std::uint64_t{1} << kS;   // kova/oktav
+    static constexpr std::uint64_t kSubCount = std::uint64_t{1} << kS;  // kova/oktav
     static constexpr std::size_t kBucketCount = (65 - kS) * kSubCount;
     static constexpr double kMaxRelativeError = 1.0 / static_cast<double>(kSubCount);
 
@@ -58,7 +57,7 @@ public:
         if (n == 0) return;
         counts_[index_of(v)] += n;
         count_ += n;
-        sum_ += v * n;            // ortalama için (taşma: ~584 yıl ns; dert değil)
+        sum_ += v * n;  // ortalama için (taşma: ~584 yıl ns; dert değil)
         if (v < min_) min_ = v;
         if (v > max_) max_ = v;
     }
@@ -126,7 +125,7 @@ public:
     }
 
     std::uint64_t count() const noexcept { return count_; }
-    std::uint64_t total() const noexcept { return sum_; }   // tüm değerlerin toplamı
+    std::uint64_t total() const noexcept { return sum_; }  // tüm değerlerin toplamı
     std::uint64_t min() const noexcept { return count_ ? min_ : 0; }
     std::uint64_t max() const noexcept { return max_; }
     double mean() const noexcept {
@@ -137,7 +136,8 @@ public:
     // Birden çok thread kendi histogramını doldurur, sonunda birleştiririz
     // (paylaşılan histograma atomic yazmak hem yavaş hem false-sharing demek).
     void merge(const Histogram& o) noexcept {
-        for (std::size_t i = 0; i < kBucketCount; ++i) counts_[i] += o.counts_[i];
+        for (std::size_t i = 0; i < kBucketCount; ++i)
+            counts_[i] += o.counts_[i];
         count_ += o.count_;
         sum_ += o.sum_;
         if (o.count_) {
