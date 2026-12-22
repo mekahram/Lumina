@@ -150,6 +150,10 @@ if(LAT_BUILD_EXAMPLES)
   target_link_libraries(profile_demo_scope PRIVATE lat)
 
   if(LAT_BUILD_INSTRUMENT)
+    if(LAT_BUILD_TRACE)
+      add_subdirectory(examples/mode_b)
+      set_target_properties(mode_b_demo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
     add_executable(profile_demo_instr examples/profile_demo.cpp)
     target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
     lat_enable_instrumentation(profile_demo_instr)
@@ -171,6 +175,13 @@ if(LAT_BUILD_TESTS)
   target_compile_definitions(test_clock_chrono PRIVATE LAT_FORCE_CHRONO)
   add_test(NAME clock_chrono COMMAND test_clock_chrono)
 
+  if(TARGET mode_b_demo)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output")
+    add_test(NAME mode_b_demo COMMAND mode_b_demo)
+    set_tests_properties(mode_b_demo PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output"
+      FIXTURES_SETUP mode_b_capture)
+  endif()
   if(LAT_BUILD_TRACE)
     add_executable(test_metrics tests/test_metrics.cpp)
     target_link_libraries(test_metrics PRIVATE lat::trace)
@@ -217,6 +228,12 @@ if(LAT_BUILD_TESTS)
   # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
+    if(TARGET mode_b_demo)
+      add_test(NAME mode_b_capture COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mode_b_demo.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output")
+      set_tests_properties(mode_b_capture PROPERTIES FIXTURES_REQUIRED mode_b_capture)
+    endif()
     add_test(NAME trace_reports COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reports.py)
     add_test(NAME plot_tools COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plot.py)
     add_test(NAME resolve_symbols COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resolve_symbols.py)

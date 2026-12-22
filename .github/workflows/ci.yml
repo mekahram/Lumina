@@ -59,6 +59,10 @@ jobs:
         run: |
           cmake --install build --prefix "$PWD/install-test"
           mv install-test relocated
+          cmake -S examples/mode_b -B installed-demo -DCMAKE_PREFIX_PATH="$PWD/relocated"
+          cmake --build installed-demo -j
+          (cd installed-demo && ./mode_b_demo)
+          python3 tests/test_mode_b_demo.py installed-demo
           cmake -S tests/consumer -B installed-app -DCMAKE_PREFIX_PATH="$PWD/relocated"
           cmake -S tests/consumer -B embedded-app -DLAT_SOURCE="$PWD"
           for dir in installed-app embedded-app; do
@@ -75,8 +79,8 @@ jobs:
       - name: Exercise bounded recording and offline reports
         run: |
           cmake -S . -B bounded -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLAT_REALTIME_SAFE=ON
-          cmake --build bounded -j --target trace_demo test_metrics test_trace test_trace_hooks
-          ctest --test-dir bounded -R '^(metrics|trace|trace_hooks)$' --output-on-failure
+          cmake --build bounded -j --target trace_demo mode_b_demo test_metrics test_trace test_trace_hooks
+          ctest --test-dir bounded -R '^(metrics|trace|trace_hooks|mode_b_demo|mode_b_capture)$' --output-on-failure
           ./bounded/trace_demo
           python3 tools/plot_profile.py session.lat -o report.html
           python3 tools/plot_profile.py session.json --kind perfetto -o chrome.json
