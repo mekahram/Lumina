@@ -239,6 +239,7 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) n
     if (slot < recorder.config.max_functions && lane->used < recorder.config.events_per_thread) {
         f.output = &lane->events[lane->used++];
         f.output->end = 0;
+        f.output->depth = depth;
     } else {
         ++lane->dropped;
     }
@@ -382,21 +383,27 @@ bool save(const std::string& path) {
     bool first = true;
     for (std::size_t i = 0; i < threads; ++i) {
         auto& lane = r.lanes[i];
+        // Process hidden and interrupted frames too. A hidden sibling closes
+        // the preceding branch before its own visible children are emitted.
+        std::vector<std::size_t> ancestors;
         for (std::size_t j = 0; j < lane.used; ++j) {
             const auto& e = lane.events[j];
+            while (!ancestors.empty() && ancestors.back() >= e.depth) ancestors.pop_back();
             if (!e.end || !visible[i * r.config.max_functions + e.slot]) continue;
+            const auto depth = ancestors.size();
+            ancestors.push_back(e.depth);
             auto start = ns(e.start > r.origin ? e.start - r.origin : 0);
             auto duration = ns(e.end > e.start ? e.end - e.start : 0);
             if (binary) {
                 number(out, i, 4); number(out, e.slot, 4);
                 number(out, start, 8); number(out, duration, 8);
-                number(out, e.depth, 4); number(out, e.cpu, 4);
+                number(out, depth, 4); number(out, e.cpu, 4);
                 number(out, e.end_cpu, 4); number(out, e.value, 8);
             } else {
                 if (!first) out << ',';
                 first = false;
                 out << '[' << i << ',' << e.slot << ',' << start << ',' << duration << ','
-                    << e.depth << ',' << e.cpu << ',' << e.end_cpu << ',' << e.value << ']';
+                    << depth << ',' << e.cpu << ',' << e.end_cpu << ',' << e.value << ']';
             }
         }
     }
