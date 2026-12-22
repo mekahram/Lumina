@@ -104,6 +104,19 @@ def lookup(binary, tool, addresses, offsets=False):
         yield from zip(lines[::2], lines[1::2])
 
 
+def symbolizer(binary, tool=None):
+    if tool:
+        return tool
+    with binary.open("rb") as stream:
+        elf = stream.read(4) == b"\x7fELF"
+    if not elf and sys.platform == "darwin" and shutil.which("atos"):
+        return "atos"
+    tool = shutil.which("llvm-addr2line") or shutil.which("addr2line")
+    if not tool:
+        raise ValueError("Install llvm-addr2line or addr2line, or provide --tool PATH")
+    return tool
+
+
 def resolve(data, binary, tool=None, load_base=None, image_base=None, parser="auto"):
     if isinstance(data, dict) and data.get("mode") == "trace":
         entries = [e for t in data["threads"] for e in t["entries"] if e["kind"] in ("function", "sample")]
@@ -129,16 +142,7 @@ def resolve(data, binary, tool=None, load_base=None, image_base=None, parser="au
     if not groups:
         return 0, 0
 
-    with binary.open("rb") as stream:
-        elf = stream.read(4) == b"\x7fELF"
-    if not tool:
-        if not elf and sys.platform == "darwin" and shutil.which("atos"):
-            tool = "atos"
-        else:
-            tool = shutil.which("llvm-addr2line") or shutil.which("addr2line")
-    if not tool:
-        raise ValueError("Install llvm-addr2line or addr2line, or provide --tool PATH")
-
+    tool = symbolizer(binary, tool)
     batches = {}
     for (relative, value), entries in groups.items():
         if value < 0:
@@ -173,7 +177,7 @@ def address(text):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("profile", type=Path, help="Mod B JSON file from LAT_OUTPUT")
+    ap.add_argument("profile", type=Path, help="Mode B JSON or .lat session")
     ap.add_argument("-e", "--binary", required=True, type=Path, help="matching binary with debug information")
     ap.add_argument("-o", "--output", type=Path, help="default: <profile>.resolved.json")
     ap.add_argument("--tool", help="llvm-addr2line, addr2line, atos or a cross-toolchain executable path")
@@ -181,6 +185,8 @@ def main():
     ap.add_argument("--image-base", type=address, help="override the link-time base for module offsets")
     ap.add_argument("--parser", choices=("auto", "lark", "regex"), default="auto",
                     help="use Lark if installed, otherwise the built-in parser")
+    import source_correlation
+    source_correlation.add_options(ap)
     args = ap.parse_args()
     output = args.output or args.profile.with_suffix(".resolved.json")
     try:
@@ -188,8 +194,13 @@ def main():
             raise ValueError(f"Binary not found: {args.binary}")
         if output.exists() and (output.samefile(args.profile) or output.samefile(args.binary)):
             raise ValueError("Choose an output separate from the input profile and binary")
-        data = json.loads(args.profile.read_text(encoding="utf-8"))
+        import trace_report
+        data = trace_report.read(args.profile)
         done, total = resolve(data, args.binary.resolve(), args.tool, args.load_base, args.image_base, args.parser)
+        if args.source_root:
+            source_correlation.enrich(data, args, resolve_raw=False)
+        elif args.pc_samples or args.github or args.build_root or args.nm:
+            ap.error("Source options require --source-root")
         output.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except (ValueError, OSError, OverflowError, struct.error) as error:
         ap.error(str(error))
