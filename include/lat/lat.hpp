@@ -11,5 +11,6 @@
 #include "rate.hpp"
 #ifdef LAT_TRACE_SCOPES
 #include "metrics.hpp"
+#include "counters.hpp"
 #endif
 #include "timeseries.hpp"

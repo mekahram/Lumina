@@ -31,7 +31,7 @@ bool save(const std::string& path);
 std::size_t storage_bytes() noexcept;
 
 namespace detail {
-enum class Kind : unsigned char { scope, function, period, allocation, release, lock, sample };
+enum class Kind : unsigned char { scope, function, period, allocation, release, lock, sample, counter };
 struct Token { std::uint64_t epoch; std::size_t depth; };
 Token enter(const char* name, std::uint64_t budget_ns, Kind kind, const void* fn = nullptr) noexcept;
 void leave(Token token, std::uint64_t value = 0) noexcept;

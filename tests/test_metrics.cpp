@@ -5,10 +5,28 @@
 #include <vector>
 using namespace std::chrono_literals;
 
+static bool bsp(lat::Counter, std::uint64_t& value) noexcept {
+    static std::uint64_t n = 0;
+    value = n += 100;
+    return true;
+}
 int main() {
     lat::CachePadded<int> data[2]{};
     if (lat::shares_cache_line(data, data+1) || !lat::shares_cache_line(data, &data[0].value)) return 1;
     if (!lat::profiler::start()) return 1;
+    lat::HardwareCounter cycles(lat::Counter::cycles, bsp);
+    if (!cycles.start() || cycles.start()) return 1;
+    const auto value = cycles.stop();
+    if (!value.valid || value.count != 100 || cycles.stop().valid) return 1;
+    value.record("cycles");
+    lat::HardwareCounter native(lat::Counter::cycles);
+    const bool supported = native.start();
+    for (volatile int i = 0; i < 10000; ++i) {}
+    const auto result = native.stop();
+    if (!supported && result.valid) return 1;
+#ifdef _WIN32
+    if (!result.valid) return 1;
+#endif
     lat::PeriodicMonitor m("period", 100ns);
     for (auto n : {0, 90, 200, 300}) m.tick_at(n);
     m.reset();
@@ -30,7 +48,7 @@ int main() {
     std::ifstream file("metrics.json");
     std::ostringstream s;
     s << file.rdbuf();
-    for (auto key : {"\"kind\":\"allocation\"", "\"kind\":\"release\"", "\"value\":512",
+    for (auto key : {"\"kind\":\"counter\"", "\"kind\":\"allocation\"", "\"kind\":\"release\"", "\"value\":512",
                      "\"violations\":1,\"value\":300,\"calls\":3,\"total_ns\":20",
                      "\"interval_min_ns\":90,\"interval_max_ns\":110",
                      "\"kind\":\"lock\",\"budget_ns\":0,\"violations\":0,\"value\":1"})

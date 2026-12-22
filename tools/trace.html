@@ -215,7 +215,9 @@ function session(){
       ["Function","Thread","CPU","Calls","Self"],rows(hot));
     table(section("Call graph","Edges between visible callers and callees."),["Caller","Callee","Calls","Inclusive"],rows(edges));
     const totals=section("Session totals","All recorded aggregates for the selected threads and names, including calls beyond the timeline limit. CPU filtering applies to captured events above.");
-    const timed=entries.filter(e=>e.kind!=="period");
+    const timed=entries.filter(e=>e.kind!=="period"&&e.kind!=="counter");
+    const counters=entries.filter(e=>e.kind==="counter");
+    if(counters.length)table(section("Hardware counters","Raw counts over recorded windows."),["Counter","Thread","Windows","Count"],counters.map(e=>[e.name,e.thread,count(e.calls),count(e.value)]));
     table(totals,["Function","Thread","Kind","Calls","Total","p50","p99","Max","Budget","Late"],timed.map(e=>
       [e.name,e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
     const periods=entries.filter(e=>e.kind==="period");

@@ -310,7 +310,7 @@ bool save(const std::string& path) {
          << ",\"resolution_ns\":" << r.clock.to_ns(1.0)
          << ",\"overhead_ns\":" << r.overhead << ",\"storage_bytes\":" << r.bytes
          << ",\"rejected\":" << r.rejected.load() << ",\"threads\":[";
-    const char* kinds[] = {"scope", "function", "period", "allocation", "release", "lock", "sample"};
+    const char* kinds[] = {"scope", "function", "period", "allocation", "release", "lock", "sample", "counter"};
     std::vector<bool> visible(threads * r.config.max_functions);
     for (std::size_t i = 0; i < threads; ++i) {
         auto& lane = r.lanes[i];
