@@ -35,6 +35,15 @@ LAT_NOINLINE int lat_test_parent(int x) {
 }
 
 int main() {
+#if defined(__linux__)
+    // The Mode B entry hook for main runs before the first statement here.
+    if (const char* pin = std::getenv("LAT_PIN_CPU"); pin && std::string(pin) == "current") {
+        cpu_set_t allowed;
+        CPU_ZERO(&allowed);
+        CHECK(pthread_getaffinity_np(pthread_self(), sizeof(allowed), &allowed) == 0);
+        CHECK(CPU_COUNT(&allowed) == 1);
+    }
+#endif
     int acc = 0;
     for (int i = 0; i < 500; ++i) acc += lat_test_parent(i);
     lat::do_not_optimize(acc);

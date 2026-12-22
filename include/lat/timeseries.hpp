@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 #include "clock.hpp"
+#include "cpu.hpp"
 #include "export.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
@@ -40,7 +41,12 @@ public:
           slices_(std::max<std::size_t>(1, max_slices)) {}
 
     // Zaman ekseninin başlangıç noktasını sabitle (çağrılmazsa ilk kayıtta başlar).
-    void start(ticks_t t0 = Clock::start()) noexcept {
+    void start() noexcept {
+        prepare_measurement_thread();
+        start(Clock::start());
+    }
+
+    void start(ticks_t t0) noexcept {
         t0_ = t0;
         started_ = true;
     }

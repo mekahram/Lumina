@@ -1,6 +1,8 @@
 #include <lat/lat.hpp>
 #include <climits>
 #include <cstdio>
+#include <cstdlib>
+#include <thread>
 
 static int failures = 0;
 #define CHECK(condition) do { if (!(condition)) { \
@@ -25,6 +27,50 @@ static bool pinned_to(int cpu) {
 #endif
 }
 
+#if defined(__linux__) || defined(_WIN32)
+static void set_policy(const char* value) {
+#if defined(_WIN32)
+    CHECK(_putenv_s("LAT_PIN_CPU", value) == 0);
+#else
+    CHECK(setenv("LAT_PIN_CPU", value, 1) == 0);
+#endif
+}
+
+static void test_environment(int cpu) {
+    // Use a fresh worker for each mode so it cannot reuse a previous pin.
+    set_policy(std::to_string(cpu).c_str());
+    std::thread([cpu] {
+        LAT_SCOPE("worker");
+        CHECK(pinned_to(cpu));
+        CHECK(lat::current_cpu() == cpu);
+    }).join();
+    std::thread([cpu] {
+        lat::TimeSeries<> series("test", lat::TickConverter(1.0), 1.0, 1);
+        series.start();
+        CHECK(pinned_to(cpu));
+    }).join();
+    std::thread([cpu] {
+        auto r = lat::run_at_rate("test", 1000.0, 1, [cpu] { CHECK(pinned_to(cpu)); },
+                                  lat::TickConverter(1.0));
+        CHECK(r.service->count() == 1);
+    }).join();
+
+    set_policy("current");
+    std::thread([] {
+        lat::Bench bench;
+        CHECK(bench.pinned_cpu() >= 0);
+        CHECK(bench.pinned_cpu() == lat::current_cpu());
+        CHECK(pinned_to(bench.pinned_cpu()));
+    }).join();
+
+    for (const char* value : {"-1", "0x1", "2oops", "9999999999999999999999"}) {
+        set_policy(value);
+        std::thread([] { CHECK(lat::prepare_measurement_thread() == -1); }).join();
+    }
+    // A malformed environment setting must not override an explicit request.
+}
+#endif
+
 int main() {
     CHECK(!lat::pin_to_cpu(-1));
     CHECK(!lat::pin_to_cpu(INT_MAX));
@@ -33,12 +79,16 @@ int main() {
     CHECK(cpu >= 0);
 #endif
     if (cpu >= 0) {
+#if defined(__linux__) || defined(_WIN32)
+        test_environment(cpu);
+#endif
         lat::BenchOptions opt;
         opt.pin_cpu = cpu;
         opt.iterations = 1000;
         opt.warmup_iterations = 10;
         lat::Bench bench(opt);
         CHECK(bench.pinned_cpu() == cpu);
+        CHECK(lat::prepare_measurement_thread() == cpu);
         CHECK(pinned_to(cpu));
         int calls = 0;
         const auto& result = bench.run("affinity", [&] {

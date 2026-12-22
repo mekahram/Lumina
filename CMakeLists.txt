@@ -144,6 +144,9 @@ if(LAT_BUILD_TESTS)
     target_link_libraries(test_instrument PRIVATE lat)
     lat_enable_instrumentation(test_instrument)
     add_test(NAME instrument COMMAND test_instrument)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set_tests_properties(instrument PROPERTIES ENVIRONMENT "LAT_PIN_CPU=current")
+    endif()
 
     set(_lat_wrapper_dir "")
     if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$" AND LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS

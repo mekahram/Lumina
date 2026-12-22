@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 #include "clock.hpp"
+#include "cpu.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
 #include "profile_report.hpp"
@@ -129,7 +130,10 @@ inline const ScopeTiming& scope_timing() {
 
 class ScopeTimer {
 public:
-    explicit ScopeTimer(int slot) noexcept : slot_(slot), t0_(Clock::start()) {}
+    explicit ScopeTimer(int slot) noexcept : slot_(slot) {
+        prepare_measurement_thread();
+        t0_ = Clock::start();
+    }
     ~ScopeTimer() {
         ticks_t t1 = Clock::stop();             // önce saati durdur...
         if (slot_ >= 0) detail::scope_hist(slot_).record(t1 - t0_);  // ...sonra kaydet

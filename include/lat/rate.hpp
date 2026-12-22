@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 #include "clock.hpp"
+#include "cpu.hpp"
 #include "export.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
@@ -50,6 +51,7 @@ RateResult run_at_rate(std::string name, double per_sec, long count, F&& fn,
         return r;
     const double interval_ticks = conv.ticks_per_ns() * 1e9 / per_sec;
 
+    prepare_measurement_thread();
     const ticks_t t0 = Clock::start();
     // Reject unrepresentable schedules before running even the first callback.
     const double last_offset = static_cast<double>(count - 1) * interval_ticks;

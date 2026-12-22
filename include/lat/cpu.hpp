@@ -52,12 +52,21 @@
 #endif
 
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include "clock.hpp"
 
 namespace lat {
 
-// Çağıran thread/task'ı tek bir çekirdeğe sabitle. Başarılıysa true.
-inline bool pin_to_cpu(int cpu) noexcept {
+namespace detail {
+struct ThreadAffinity {
+    bool initialized = false;
+    int cpu = -1;
+};
+inline thread_local ThreadAffinity affinity_state;
+
+inline bool set_thread_affinity(int cpu) noexcept {
     if (cpu < 0) return false;
 #if defined(_WIN32)
     // Keep group numbers stable even when a group has fewer than 64 CPUs.
@@ -85,6 +94,15 @@ inline bool pin_to_cpu(int cpu) noexcept {
 #else
     return false;
 #endif
+}
+
+}  // namespace detail
+
+// Explicit pinning wins over LAT_PIN_CPU, including for nested measurement modes.
+inline bool pin_to_cpu(int cpu) noexcept {
+    if (!detail::set_thread_affinity(cpu)) return false;
+    detail::affinity_state = {true, cpu};
+    return true;
 }
 
 // macOS'ta en iyi yapabileceğimiz: thread'i "kullanıcı etkileşimli" QoS
@@ -116,6 +134,37 @@ inline int current_cpu() noexcept {
 #else
     return -1;
 #endif
+}
+
+// Apply the environment policy once per measuring thread. An explicit CPU
+// can also be requested before calibration or when configuring a new Bench.
+inline int prepare_measurement_thread(int cpu = -1) noexcept {
+    if (cpu == -1) {
+        if (detail::affinity_state.initialized) return detail::affinity_state.cpu;
+        detail::affinity_state.initialized = true;
+        const char* setting = std::getenv("LAT_PIN_CPU");
+        if (!setting || !*setting) return -1;
+        if (std::strcmp(setting, "current") == 0) {
+            cpu = current_cpu();
+            if (cpu < 0) {
+                std::fprintf(stderr, "lat: LAT_PIN_CPU=current requires a readable CPU ID, affinity unchanged\n");
+                return -1;
+            }
+        } else {
+            cpu = 0;
+            for (const char* p = setting; *p; ++p) {
+                const int digit = *p - '0';
+                if (digit < 0 || digit > 9 || cpu > (INT_MAX - digit) / 10) {
+                    std::fprintf(stderr, "lat: LAT_PIN_CPU must be a nonnegative integer or current, affinity unchanged\n");
+                    return -1;
+                }
+                cpu = cpu * 10 + digit;
+            }
+        }
+    }
+    if (pin_to_cpu(cpu)) return cpu;
+    std::fprintf(stderr, "lat: could not pin this thread to CPU %d, continuing with existing affinity\n", cpu);
+    return -1;
 }
 
 }  // namespace lat

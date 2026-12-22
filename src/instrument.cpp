@@ -18,6 +18,7 @@
 //   - sadece adres verir; isim için dladdr + demangle kullanıyoruz.
 
 #include <lat/clock.hpp>
+#include <lat/cpu.hpp>
 #include <lat/histogram.hpp>
 #include <lat/overhead.hpp>
 #include <lat/profile_report.hpp>
@@ -115,6 +116,7 @@ thread_local bool t_busy = false;
 
 LAT_NO_INSTR ThreadState* state() {
     if (!t_state) {
+        lat::prepare_measurement_thread();
         auto* s = new ThreadState;
         std::lock_guard<std::mutex> lk(global().mu);
         global().threads.push_back(s);

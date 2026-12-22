@@ -46,7 +46,7 @@ namespace lat {
 struct BenchOptions {
     long iterations = 1000000;        // ölçülen çağrı sayısı
     long warmup_iterations = 100000;  // kaydedilmeyen ısınma çağrıları
-    int pin_cpu = -1;                 // >= 0 ise kalibrasyondan önce bu mantıksal CPU’ya sabitle
+    int pin_cpu = -1;                 // -1: LAT_PIN_CPU, >= 0: logical CPU before calibration
     bool discard_migrated = true;     // çekirdek değiştiren örnekleri at
     long batch = 1;                   // örnek başına çağrı; 1 = tek tek (latency), 0 = otomatik
     long batch_target_ticks = 100;    // otomatik batch: örnek >= 100 tick (~%1 saat hatası)
@@ -68,11 +68,7 @@ struct BenchResult {
 class Bench {
 public:
     explicit Bench(BenchOptions opt = {}) : opt_(opt) {
-        if (opt_.pin_cpu >= 0) {
-            if (pin_to_cpu(opt_.pin_cpu)) pinned_cpu_ = opt_.pin_cpu;
-            else std::fprintf(stderr, "lat: could not pin this thread to CPU %d, continuing with existing affinity\n",
-                              opt_.pin_cpu);
-        }
+        pinned_cpu_ = prepare_measurement_thread(opt_.pin_cpu);
         prefer_performance_cores();
         conv_ = calibrate();
         ov_ = measure_overhead();
