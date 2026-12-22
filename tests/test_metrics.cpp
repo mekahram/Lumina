@@ -38,6 +38,9 @@ int main() {
     for (auto n : {0, 90, 200, 300}) m.tick_at(n);
     m.reset();
     m.tick_at(1000);
+    lat::profiler::pause();
+    lat::profiler::resume();
+    m.tick_at(3000);
     {
         std::vector<char, lat::TrackedAllocator<char>> a;
         a.reserve(512);

@@ -64,6 +64,7 @@ jobs:
           for dir in installed-app embedded-app; do
             cmake --build "$dir" -j
             "./$dir/app_scope"
+            "./$dir/app_trace"
             LAT_OUTPUT="$dir/profile.json" "./$dir/app_instr"
             LAT_OUTPUT="$dir/names.json" LAT_FLAMEGRAPH="$dir/names.folded" "./$dir/app_namespaced"
             for app in app_filtered app_static; do
@@ -71,6 +72,15 @@ jobs:
               python3 tests/consumer/check.py "$dir/profile.json" "$dir/$app.json" "$CXX" "$dir/names.json"
             done
           done
+      - name: Exercise bounded recording and offline reports
+        run: |
+          cmake -S . -B bounded -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLAT_REALTIME_SAFE=ON
+          cmake --build bounded -j --target trace_demo test_metrics test_trace test_trace_hooks
+          ctest --test-dir bounded -R '^(metrics|trace|trace_hooks)$' --output-on-failure
+          ./bounded/trace_demo
+          python3 tools/plot_profile.py session.lat -o report.html
+          python3 tools/plot_profile.py session.json --kind perfetto -o chrome.json
+          python3 tools/check_regression.py --baseline session.json --candidate session.lat
       - name: Test header-only package
         env:
           CXX: ${{ matrix.cxx }}

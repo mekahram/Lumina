@@ -55,6 +55,9 @@ int main() {
     }
     for (int i = 0; i < 8; ++i) { LAT_SCOPE("repeat"); }
     forbid_allocations = false;
+#ifdef LAT_REALTIME_SAFE
+    std::thread([] { LAT_SCOPE("unregistered"); }).join();
+#endif
     std::thread([] {
         lat::set_thread_name("Worker");
         LAT_SCOPE("work");
@@ -63,6 +66,10 @@ int main() {
     CHECK(lat::profiler::save("trace-test.json"));
     CHECK(lat::profiler::save("trace-test.lat"));
     auto data = saved();
+#ifdef LAT_REALTIME_SAFE
+    CHECK(data.find("\"rejected\":1") != std::string::npos);
+    CHECK(data.find("unregistered") == std::string::npos);
+#endif
     for (auto key : {"\"name\":\"parent\"", "\"name\":\"child\"", "Worker", "\"violations\":1",
                      "\"dropped\":8", "\"overflow\":1", "\"incomplete\":1", "\"calls\":8"})
         CHECK(data.find(key) != std::string::npos);

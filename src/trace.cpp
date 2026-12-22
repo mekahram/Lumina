@@ -58,6 +58,11 @@ std::uint64_t generation = 0;
 // Odd epochs record, even epochs ignore hooks. A transition invalidates every
 // active frame without writing to any other thread's stack.
 std::atomic<std::uint64_t> epoch{0};
+#ifdef LAT_REALTIME_SAFE
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free &&
+              std::atomic<std::size_t>::is_always_lock_free,
+              "Bounded recording requires lock-free epoch and registration counters");
+#endif
 bool stopped = true;
 thread_local Lane* local = nullptr;
 thread_local std::uint64_t local_generation = 0;
@@ -71,7 +76,10 @@ struct Control {
 
 Lane* acquire(bool explicitly_registered) noexcept {
     if (!generation) return nullptr;
-    if (local_generation == generation) return local;
+    if (local_generation == generation) {
+        if (!local) recorder.rejected.fetch_add(1, std::memory_order_relaxed);
+        return local;
+    }
 #ifdef LAT_REALTIME_SAFE
     if (!explicitly_registered) {
         recorder.rejected.fetch_add(1, std::memory_order_relaxed);
@@ -198,6 +206,10 @@ void reset() {
 std::size_t storage_bytes() noexcept { return recorder.bytes; }
 
 namespace detail {
+std::uint64_t capture_epoch() noexcept {
+    const auto current = epoch.load(std::memory_order_acquire);
+    return current & 1 ? current : 0;
+}
 Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) noexcept {
     const auto current = epoch.load(std::memory_order_acquire);
     if (!(current & 1) || control || (!name && !fn)) return {};
@@ -264,8 +276,9 @@ bool managed() noexcept {
 #endif
 }
 bool hook(void* fn, bool entering, Resolver resolver) noexcept {
+    if (control) return true;
     if (!managed()) return false;
-    if (control || !running()) return true;
+    if (!running()) return true;
     if (entering) {
         auto t = enter(nullptr, 0, Kind::function, fn);
         if (t.epoch) local->resolver = resolver;
