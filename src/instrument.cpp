@@ -95,6 +95,7 @@ struct ThreadState {
 struct Global {
     std::mutex mu;
     std::vector<ThreadState*> threads;
+    std::vector<std::string> includes, excludes;
 };
 
 // Kasıtlı sızıntı: program kapanırken bile kancalar çağrılabilir.
@@ -181,6 +182,27 @@ LAT_NO_INSTR std::string sanitize_frame(std::string s) {
         if (c == ';' || c == '\n' || c == '\r') c = '_';
     }
     return s;
+}
+
+// Find the qualified function name after a possible template return type.
+// Ignore namespaces inside parameter lists and template arguments.
+LAT_NO_INSTR std::string_view qualified_name(std::string_view name) {
+    std::size_t start = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!depth && (c == '(' || name.substr(i, 8) == "operator")) break;
+        if (c == '<') ++depth;
+        if (c == '>' && depth) --depth;
+        if (!depth && (c == ' ' || c == '*' || c == '&')) start = i + 1;
+    }
+    return name.substr(start);
+}
+
+LAT_NO_INSTR bool matches_namespace(std::string_view name, const std::vector<std::string>& rules) {
+    for (const auto& prefix : rules)
+        if (name.substr(0, prefix.size()) == prefix) return true;
+    return false;
 }
 
 // Match the enclosing namespace in the Itanium ABI name so an application
@@ -296,8 +318,24 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
 namespace lat {
 
 namespace detail {
-LAT_NO_INSTR void exclude_stdlib_from_report() noexcept {
-    g_exclude_stdlib = true;
+LAT_NO_INSTR void configure_report_filters(bool hide_stdlib, const char* includes,
+                                         const char* excludes) noexcept {
+    // A final executable can link multiple instrumented static libraries.
+    const bool busy = t_busy;
+    t_busy = true;
+    auto& g = global();
+    g_exclude_stdlib |= hide_stdlib;
+    auto append = [](std::vector<std::string>& rules, std::string_view list) {
+        while (!list.empty()) {
+            auto pos = list.find(',');
+            rules.emplace_back(std::string(list.substr(0, pos)) + "::");
+            if (pos == std::string_view::npos) break;
+            list.remove_prefix(pos + 1);
+        }
+    };
+    append(g.includes, includes);
+    append(g.excludes, excludes);
+    t_busy = busy;
 }
 }  // namespace detail
 
@@ -355,7 +393,16 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     std::unordered_map<void*, std::string> sym_cache;
     auto resolve = [&](void* fn) -> const std::string& {
         auto it = sym_cache.find(fn);
-        if (it == sym_cache.end()) it = sym_cache.emplace(fn, sanitize_frame(symbol_name(fn))).first;
+        if (it == sym_cache.end()) {
+            auto name = sanitize_frame(symbol_name(fn));
+            if (!g.includes.empty() || !g.excludes.empty()) {
+                auto qualified = qualified_name(name);
+                if ((!g.includes.empty() && !matches_namespace(qualified, g.includes)) ||
+                    matches_namespace(qualified, g.excludes))
+                    name.clear();
+            }
+            it = sym_cache.emplace(fn, std::move(name)).first;
+        }
         return it->second;
     };
 

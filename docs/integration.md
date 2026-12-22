@@ -25,7 +25,7 @@ Kurulum ağacı tamamen taşınabilirdir (*relocatable*):
     latConfig.cmake
     latConfigVersion.cmake
     latInstrumentation.cmake
-    latExcludeStdlib.cpp
+    latReportFilter.cpp.in
     latTargets.cmake
   share/lat/tools/
     plot_profile.py
@@ -127,6 +127,35 @@ target_link_libraries(app PRIVATE engine)
 `EXCLUDE_STDLIB OFF` ile standart kütüphaneyi tekrar dahil edebilirsin.
 Hedefte bu parametreyi belirtmezsen uygulamayı yapılandırırken verdiğin
 `-DLAT_INSTRUMENT_EXCLUDE_STDLIB=ON` veya `OFF` değeri kullanılır.
+
+#### Namespace filtreleri
+
+```cmake
+set(extra_files)
+if(LAT_CAN_EXCLUDE_INSTRUMENT_FILES)
+  set(extra_files EXCLUDE_FILES "/third_party/" "/generated/")
+endif()
+lat_enable_instrumentation(my_app
+  EXCLUDE_STDLIB ON
+  ${extra_files}
+  EXCLUDE_NAMESPACES boost Eigen fmt engine::detail
+  INCLUDE_NAMESPACES trading engine
+)
+```
+
+`INCLUDE_NAMESPACES` verilirse yalnızca listedeki C++ kapsamları ve alt kapsamları
+rapora girer. `engine` kuralı `engine::run` ile eşleşir, `engine_extra::run` ile
+eşleşmez. `EXCLUDE_NAMESPACES` önceliklidir. Örnekte `engine::detail` gizlenir.
+Her iki liste de isteğe bağlıdır ve adlar büyük/küçük harfe duyarlıdır.
+
+Kurallar rapor oluşturulurken çözülen fonksiyon adlarına uygulanır. Kancaların
+maliyeti devam eder. Aynı rapora yazan hedeflerin listeleri birleştirilir.
+Dahil etme listesi varsa `main`, global fonksiyonlar ve çözülemeyen adresler
+gösterilmez. Dosyaya yazılmayan fonksiyonlar HTML'de geri açılamaz. Görünümü
+sonradan değiştirmek için ayrıntılı bir kayıt alıp [HTML filtrelerini](visualization.md)
+kullanabilirsin.
+
+#### Dosya ve standart kütüphane filtreleri
 
 **GCC** destekliyorsa Lumina, `-finstrument-functions-exclude-file-list` ile
 kendi başlıklarını ve filtre açıkken yolunda `/c++/` geçen başlıkları dışlar.

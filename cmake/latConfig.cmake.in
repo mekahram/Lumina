@@ -13,7 +13,7 @@ set(lat_instrument_FOUND FALSE)
 if(TARGET lat::instrument)
   set(lat_instrument_FOUND TRUE)
   set_property(TARGET lat::instrument PROPERTY LAT_HEADER_DIR "${LAT_INCLUDE_DIR}/lat")
-  set_property(TARGET lat::instrument PROPERTY LAT_STDLIB_FILTER "${CMAKE_CURRENT_LIST_DIR}/latExcludeStdlib.cpp")
+  set_property(TARGET lat::instrument PROPERTY LAT_REPORT_FILTER "${CMAKE_CURRENT_LIST_DIR}/latReportFilter.cpp.in")
   include("${CMAKE_CURRENT_LIST_DIR}/latInstrumentation.cmake")
 endif()
 

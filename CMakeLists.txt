@@ -47,7 +47,7 @@ if(LAT_BUILD_INSTRUMENT)
     EXPORT_NAME instrument
     POSITION_INDEPENDENT_CODE ON
     LAT_HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/lat"
-    LAT_STDLIB_FILTER "${CMAKE_CURRENT_SOURCE_DIR}/cmake/latExcludeStdlib.cpp"
+    LAT_REPORT_FILTER "${CMAKE_CURRENT_SOURCE_DIR}/cmake/latReportFilter.cpp.in"
   )
   target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
 
@@ -99,7 +99,7 @@ if(LAT_INSTALL)
     ${CMAKE_CURRENT_BINARY_DIR}/latConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/latConfigVersion.cmake
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latInstrumentation.cmake
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latExcludeStdlib.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latReportFilter.cpp.in
     DESTINATION ${LAT_INSTALL_CMAKEDIR}
   )
 endif()

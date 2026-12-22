@@ -13,7 +13,27 @@ LAT_NOINLINE int process_values(const std::array<int, 2>& values) {
     return work(values.at(0));
 }
 
+namespace fmt {
+LAT_NOINLINE int format(int i) { return i; }
+}
+
+namespace engine_extra {
+LAT_NOINLINE int call(int i) { return fmt::format(i); }
+}
+
+namespace trading {
+template<class T>
+LAT_NOINLINE T price(T i) { return engine_extra::call(i); }
+}
+
+namespace engine {
+namespace detail {
+LAT_NOINLINE int prepare(int i) { return trading::price(i); }
+}
+LAT_NOINLINE int run(int i) { return detail::prepare(i); }
+}
+
 int run_workload() {
-    for (int i = 0; i < 100; ++i) process_values({i, i + 1});
+    for (int i = 0; i < 100; ++i) process_values({engine::run(i), i + 1});
     return 0;
 }
