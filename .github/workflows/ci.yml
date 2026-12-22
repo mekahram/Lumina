@@ -74,7 +74,7 @@ jobs:
           done
       - name: Exercise bounded recording and offline reports
         run: |
-          cmake -S . -B bounded -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLAT_REALTIME_SAFE=ON
+          cmake -S . -B bounded -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLAT_REALTIME_SAFE=ON
           cmake --build bounded -j --target trace_demo test_metrics test_trace test_trace_hooks
           ctest --test-dir bounded -R '^(metrics|trace|trace_hooks)$' --output-on-failure
           ./bounded/trace_demo

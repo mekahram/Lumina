@@ -182,6 +182,15 @@ bool set_thread_name(const char* name) noexcept {
 }
 
 namespace profiler {
+// Keep both lifetime boundaries in this uninstrumented translation unit.
+// A hook in a constructor would push a frame underneath the span it starts.
+Scope::Scope(const char* name, std::chrono::nanoseconds budget) noexcept
+    : token_(detail::enter(name, budget.count() > 0 ? budget.count() : 0, detail::Kind::scope)) {}
+Scope::~Scope() { detail::leave(token_); }
+detail::MetricSpan::MetricSpan(const char* name, Kind kind) noexcept
+    : token(enter(name, 0, kind)) {}
+detail::MetricSpan::~MetricSpan() { leave(token, value); }
+
 bool start() {
     Control guard;
     if (!stopped || (!generation && !initialize())) return false;

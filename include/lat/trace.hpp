@@ -38,6 +38,16 @@ Token enter(const char* name, std::uint64_t budget_ns, Kind kind, const void* fn
 void leave(Token token, std::uint64_t value = 0) noexcept;
 void point(const char* name, Kind kind, std::uint64_t value, std::uint64_t budget_ns = 0) noexcept;
 
+// Close a span on every exit without requiring exception support.
+struct MetricSpan {
+    Token token;
+    std::uint64_t value = 0;
+    MetricSpan(const char* name, Kind kind) noexcept;
+    ~MetricSpan();
+    MetricSpan(const MetricSpan&) = delete;
+    MetricSpan& operator=(const MetricSpan&) = delete;
+};
+
 // Mode B supplies its own symbol resolver. Only the export path invokes it.
 using Resolver = std::string (*)(void*);
 bool hook(void* fn, bool entering, Resolver resolver) noexcept;
@@ -48,9 +58,8 @@ bool managed() noexcept;
 class Scope {
     detail::Token token_;
 public:
-    explicit Scope(const char* name, std::chrono::nanoseconds budget = {}) noexcept
-        : token_(detail::enter(name, budget.count() > 0 ? budget.count() : 0, detail::Kind::scope)) {}
-    ~Scope() { detail::leave(token_); }
+    explicit Scope(const char* name, std::chrono::nanoseconds budget = {}) noexcept;
+    ~Scope();
     Scope(const Scope&) = delete;
     Scope& operator=(const Scope&) = delete;
 };

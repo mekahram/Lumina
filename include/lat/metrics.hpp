@@ -36,18 +36,6 @@ public:
     }
 };
 
-namespace profiler::detail {
-// Close a span on every exit without requiring exception support.
-struct MetricSpan {
-    Token token;
-    std::uint64_t value = 0;
-    MetricSpan(const char* name, Kind kind) noexcept : token(enter(name, 0, kind)) {}
-    ~MetricSpan() { leave(token, value); }
-    MetricSpan(const MetricSpan&) = delete;
-    MetricSpan& operator=(const MetricSpan&) = delete;
-};
-}  // namespace profiler::detail
-
 // Counts requested bytes, including allocations from container rebinds.
 template<class T>
 struct TrackedAllocator {
