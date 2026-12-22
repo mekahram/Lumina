@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,22 @@ class Reports(unittest.TestCase):
             p.write_text(json.dumps(dict(fixture(), clock="next")))
             live.refresh()
             self.assertNotEqual(live.page, previous)
+
+    def test_windows_recording(self):
+        with tempfile.TemporaryDirectory() as d, patch("sample_profile.subprocess.run") as run:
+            p = Path(d)/"sample.etl"
+            run.side_effect = [None, OSError("workload failed"), None]
+            with self.assertRaises(OSError):
+                sample_profile.record_windows(["workload.exe"], p)
+            start, workload, stop = [call[0][0] for call in run.call_args_list]
+            self.assertEqual(start[-2:], stop[-2:])
+            self.assertEqual(workload, ["workload.exe"])
+            self.assertEqual(stop[:2], ["wpr", "-stop"])
+            run.reset_mock()
+            run.side_effect = OSError("recording unavailable")
+            with self.assertRaises(OSError):
+                sample_profile.record_windows(["x"], p)
+            self.assertEqual(run.call_count, 1)
 
     def test_samples(self):
         perf = ["app 1 cycles:", "   12 foo+0x4 (foo.so)", "   13 main (app)", "",

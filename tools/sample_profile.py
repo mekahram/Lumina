@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import uuid
 
 import flamegraph
 import resolve_symbols
@@ -73,13 +74,27 @@ def record(command, hz):
                 raise ValueError("perf script failed")
 
 
+def record_windows(command, output):
+    """Run one command under a named Windows Performance Recorder CPU session."""
+    if not command or output.suffix.lower() != ".etl" or output.exists():
+        raise ValueError("Supply a workload and a new .etl output path")
+    instance = ["-instancename", "Lumina"+uuid.uuid4().hex]
+    subprocess.run(["wpr", "-start", "CPU", "-filemode", *instance], check=True)
+    try:
+        subprocess.run(command, check=True)
+    finally:
+        subprocess.run(["wpr", "-stop", str(output.resolve()), *instance], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--perf", type=Path, help="text from perf script")
     source.add_argument("--csv", type=Path, help="WPA or SampleBuffer CSV with Stack and optional CPU, Count")
     source.add_argument("--record", nargs=argparse.REMAINDER, help="Linux executable with arguments (last option)")
-    parser.add_argument("--hz", type=int, required=True, help="nominal sample frequency per CPU")
+    source.add_argument("--wpr", nargs=argparse.REMAINDER,
+                        help="Windows system-wide CPU recording during a command, saves an ETL (last option)")
+    parser.add_argument("--hz", type=int, help="nominal sample frequency per CPU")
     parser.add_argument("--separator", default=";")
     parser.add_argument("--leaf-first", action="store_true")
     parser.add_argument("--binary", type=Path)
@@ -87,9 +102,12 @@ def main():
     parser.add_argument("--load-base", type=resolve_symbols.address)
     parser.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args()
-    if not 1 <= args.hz <= 10**9:
-        parser.error("Invalid frequency")
     try:
+        if args.wpr is not None:
+            record_windows(args.wpr, args.output)
+            return
+        if not args.hz or not 1 <= args.hz <= 10**9:
+            parser.error("Set --hz to the sampling frequency")
         if args.record is not None:
             rows = convert(record(args.record, args.hz), args.hz, args.binary, args.tool, args.load_base)
         else:
