@@ -23,6 +23,15 @@ jobs:
         run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror"
       - name: Build
         run: cmake --build build -j
+      - name: Locate both ELF symbolizers for the debug binary tests
+        if: runner.os == 'Linux'
+        run: |
+          command -v addr2line
+          if ! command -v llvm-addr2line; then
+            llvm_dir=$(dirname "$(find /usr/lib/llvm-*/bin -name llvm-addr2line -print -quit)")
+            test -x "$llvm_dir/llvm-addr2line"
+            echo "$llvm_dir" >> "$GITHUB_PATH"
+          fi
       - name: Test
         # Paylaşılan CI makineleri gürültülüdür; zamanlamaya bağlı testler
         # nadiren takılabilir, bu yüzden bir kez tekrar deniyoruz.

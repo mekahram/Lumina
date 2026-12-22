@@ -75,6 +75,7 @@ if(LAT_INSTALL)
   )
   install(FILES
     tools/plot_profile.py
+    tools/resolve_symbols.py
     tools/html_report.py
     tools/flamegraph.py
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
@@ -167,5 +168,6 @@ if(LAT_BUILD_TESTS)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
     add_test(NAME plot_tools COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plot.py)
+    add_test(NAME resolve_symbols COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resolve_symbols.py)
   endif()
 endif()
