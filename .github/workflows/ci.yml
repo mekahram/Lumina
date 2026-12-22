@@ -59,10 +59,15 @@ jobs:
         run: |
           cmake --install build --prefix "$PWD/install-test"
           mv install-test relocated
-          cmake -S examples/mode_b -B installed-demo -DCMAKE_PREFIX_PATH="$PWD/relocated"
+          cmake -S examples/mode_b -B installed-demo -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$PWD/relocated"
           cmake --build installed-demo -j
           (cd installed-demo && ./mode_b_demo)
           python3 tests/test_mode_b_demo.py installed-demo
+          python3 examples/mode_b/run.py --app installed-demo/mode_b_demo --runs 1 --out source-demo --source-root .
+          node tests/test_source_view.js source-demo/candidate.html
+          python3 relocated/share/lat/tools/plot_profile.py installed-demo/candidate.lat \
+            -e installed-demo/mode_b_demo --source-root . --baseline installed-demo/baseline.lat -o installed-demo/source.html
+          node tests/test_source_view.js installed-demo/source.html
           cmake -S tests/consumer -B installed-app -DCMAKE_PREFIX_PATH="$PWD/relocated"
           cmake -S tests/consumer -B embedded-app -DLAT_SOURCE="$PWD"
           for dir in installed-app embedded-app; do

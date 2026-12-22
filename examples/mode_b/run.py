@@ -14,11 +14,13 @@ import check_regression
 import flamegraph
 import resolve_symbols
 import trace_report
+import source_correlation
 
 
-def capture(app, out, runs):
+def capture(app, out, runs, source_root=None, github=None):
     paths = {"baseline": [], "candidate": []}
     for i in range(1, runs + 1):
+        baseline = None
         folder = out / f"run-{i}"
         folder.mkdir(exist_ok=True)
         subprocess.run([str(app)], cwd=folder, check=True)
@@ -28,6 +30,16 @@ def capture(app, out, runs):
             done, total = resolve_symbols.resolve(doc, app)
             if total:
                 print(f"{name}: resolved {done}/{total} addresses")
+            if source_root:
+                matched, count = source_correlation.correlate(
+                    doc, source_root, app, github=github, resolve_raw=False)
+                print(f"{name}: {matched}/{count} functions mapped to source")
+                if not matched:
+                    print("Rebuild with RelWithDebInfo and check --source-root.", file=sys.stderr)
+                if name == "baseline":
+                    baseline = doc
+                else:
+                    source_correlation.add_baseline(baseline, doc)
             resolved = folder / (name + ".resolved.json")
             trace_report.export(doc, resolved, "json")
             files.append(resolved)
@@ -42,7 +54,11 @@ def capture(app, out, runs):
         pending = out / "live.next.lat"
         shutil.copyfile(folder / "candidate.lat", pending)
         pending.replace(out / "live.lat")
-    return paths
+        if source_root:
+            pending = out / "live.source.next.json"
+            shutil.copyfile(paths["candidate"][-1], pending)
+            pending.replace(out / "live.source.json")
+    return paths, bool(doc.get("sources"))
 
 
 def analyze(paths, out):
@@ -62,7 +78,7 @@ def analyze(paths, out):
     return results
 
 
-def index(out, results, runs, sampled):
+def index(out, results, runs, has_sources, sampled):
     def time(series):
         return f'{series["mean_ns"]/1000:,.2f}' if series else "Missing"
 
@@ -75,6 +91,8 @@ def index(out, results, runs, sampled):
              ("comparison.html", "Differential flame graph"), ("flame.html", "Flame explorer"),
              ("flame.svg", "SVG"), ("reverse.html", "Reverse call tree"),
              ("candidate.perfetto.json", "Perfetto JSON"), ("regression.json", "Statistics")]
+    if has_sources:
+        links.insert(1, ("candidate.html#source", "Source correlation"))
     if sampled:
         links.append(("samples.html", "Sampled CPU time"))
     nav = "".join(f'<a href="{path}">{label}</a>' for path, label in links)
@@ -109,6 +127,8 @@ def main():
     parser.add_argument("--app", type=Path, default=Path("build/mode_b_demo"))
     parser.add_argument("--out", type=Path, default=Path("build/mode-b"))
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--source-root", type=Path, help="embed C++ excerpts below this source root")
+    parser.add_argument("--github", help="optional OWNER/REPO for links to unchanged committed source")
     parser.add_argument("--gate", action="store_true", help="return 1 on a regression (expected here)")
     samples = parser.add_mutually_exclusive_group()
     samples.add_argument("--perf", action="store_true", help="sample a separate run with Linux perf")
@@ -118,15 +138,17 @@ def main():
     args = parser.parse_args()
     if args.runs < 1 or not args.app.is_file():
         parser.error("Supply an existing --app and a positive --runs count")
+    if args.github and not args.source_root:
+        parser.error("--github requires --source-root")
     if args.sample_binary and not args.samples:
         parser.error("--sample-binary requires --samples")
     if (args.samples and not args.hz) or (args.hz is not None and args.hz <= 0):
         parser.error("Provide the positive sample frequency with --hz")
     out, app = args.out.resolve(), args.app.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    paths = capture(app, out, args.runs)
+    paths, has_sources = capture(app, out, args.runs, args.source_root, args.github)
     results = analyze(paths, out)
-    index(out, results, args.runs, sampled=False)
+    index(out, results, args.runs, has_sources, sampled=False)
     if args.perf or args.samples:
         folder = out / "sampling"
         folder.mkdir(exist_ok=True)
@@ -137,7 +159,7 @@ def main():
         subprocess.run([sys.executable, str(TOOLS / "sample_profile.py"), "--hz",
                         str(args.hz or 997), "-o", str(out / "samples.html"), *source],
                        cwd=folder, check=True)
-        index(out, results, args.runs, sampled=True)
+        index(out, results, args.runs, has_sources, sampled=True)
     failures = sum(row["failed"] for row in results)
     print(f"{failures} series over the regression threshold. The candidate includes an intentional delay.")
     print(f"Open {out / 'index.html'}")
