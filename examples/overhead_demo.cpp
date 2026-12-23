@@ -16,9 +16,10 @@ int main() {
     for (int i = 0; i < 1000000; ++i) {
         std::uint64_t x = seed;
         auto t0 = lat::Clock::start();
-        for (int k = 0; k < 64; ++k) x = x * 6364136223846793005ULL + 1;
+        for (int k = 0; k < 64; ++k)
+            x = x * 6364136223846793005ULL + 1;
         auto t1 = lat::Clock::stop();
-        seed = x;                       // sonucu kullan ki derleyici silmesin
+        seed = x;  // sonucu kullan ki derleyici silmesin
         raw->record(t1 - t0);
         fixed->record(ov.correct(t1 - t0));
     }
@@ -32,5 +33,6 @@ int main() {
     double ns = fixed->percentile(50.0) ? conv.to_ns(fixed->percentile(50.0)) : 0.0;
     std::printf("\n64 bagimli carpma x 3 cycle = 192 cekirdek cycle'i.\n"
                 "Duzeltilmis p50 = %.1f ns  ->  tahmini cekirdek frekansi ~%.2f GHz "
-                "(TSC nominal: %.2f GHz)\n", ns, ns > 0 ? 192.0 / ns : 0.0, conv.ghz());
+                "(TSC nominal: %.2f GHz)\n",
+                ns, ns > 0 ? 192.0 / ns : 0.0, conv.ghz());
 }

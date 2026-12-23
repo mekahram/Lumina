@@ -1,20 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
 project(lat VERSION 0.1.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release)
-endif()
-
 find_package(Threads REQUIRED)
-include(CheckCXXCompilerFlag)
 include(CheckIncludeFileCXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(LAT_IS_TOP_LEVEL ON)
+  if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+  endif()
 else()
   set(LAT_IS_TOP_LEVEL OFF)
 endif()
@@ -28,6 +24,11 @@ else()
 endif()
 
 option(LAT_BUILD_INSTRUMENT "Build Mod B (-finstrument-functions) runtime library" ${LAT_INSTRUMENT_DEFAULT})
+option(LAT_BUILD_TRACE "Build bounded trace recording sessions" ${LAT_BUILD_INSTRUMENT})
+option(LAT_REALTIME_SAFE "Require pre-registered trace threads and bypass legacy hooks" OFF)
+if(LAT_REALTIME_SAFE)
+  set(LAT_BUILD_TRACE ON)
+endif()
 option(LAT_BUILD_EXAMPLES "Build lat example binaries" ${LAT_IS_TOP_LEVEL})
 option(LAT_BUILD_TESTS "Build lat unit tests" ${LAT_IS_TOP_LEVEL})
 option(LAT_INSTALL "Generate install target for lat" ${LAT_IS_TOP_LEVEL})
@@ -42,36 +43,35 @@ target_include_directories(lat INTERFACE
 )
 target_link_libraries(lat INTERFACE Threads::Threads)
 
+if(LAT_BUILD_TRACE)
+  add_library(lat_trace STATIC src/trace.cpp)
+  add_library(lat::trace ALIAS lat_trace)
+  set_target_properties(lat_trace PROPERTIES EXPORT_NAME trace POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(lat_trace PUBLIC lat)
+  target_compile_definitions(lat_trace INTERFACE LAT_TRACE_SCOPES)
+  if(LAT_REALTIME_SAFE)
+    target_compile_definitions(lat_trace PUBLIC LAT_REALTIME_SAFE)
+  endif()
+endif()
+
 # --- Mod B: -finstrument-functions kancaları (opsiyonel) --------------------
 # Bu kütüphanenin KENDİSİ enstrümante edilmeden derlenir.
 if(LAT_BUILD_INSTRUMENT)
   add_library(lat_instrument STATIC src/instrument.cpp)
   add_library(lat::instrument ALIAS lat_instrument)
-  set_target_properties(lat_instrument PROPERTIES EXPORT_NAME instrument)
+  set_target_properties(lat_instrument PROPERTIES
+    EXPORT_NAME instrument
+    POSITION_INDEPENDENT_CODE ON
+    LAT_HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/lat"
+    LAT_REPORT_FILTER "${CMAKE_CURRENT_SOURCE_DIR}/cmake/latReportFilter.cpp.in"
+  )
   target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
 
-  check_cxx_compiler_flag(-finstrument-functions-after-inlining LAT_HAS_AFTER_INLINING)
-
-  # Kullanım: lat_enable_instrumentation(hedefim)
-  function(lat_enable_instrumentation target)
-    if(LAT_HAS_AFTER_INLINING)
-      # Upstream Clang: kancaları inline'lamadan SONRA ekle -> inline edilen
-      # küçük fonksiyonlar ölçülmez, optimizasyon bozulmaz.
-      target_compile_options(${target} PRIVATE -finstrument-functions-after-inlining)
-    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-      # GCC: standart kütüphaneyi ve lat başlıklarını hariç tut.
-      target_compile_options(${target} PRIVATE -finstrument-functions
-        "-finstrument-functions-exclude-file-list=/usr/include,/usr/lib,${CMAKE_CURRENT_FUNCTION_LIST_DIR}/include/lat")
-    else()
-      # Apple Clang / diğerleri: düz -finstrument-functions.
-      target_compile_options(${target} PRIVATE -finstrument-functions)
-    endif()
-    # POSIX'te dladdr'ın fonksiyon isimlerini bulabilmesi için sembolleri dışa aç (-rdynamic).
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "VxWorks")
-      set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
-    endif()
-    target_link_libraries(${target} PRIVATE lat::instrument)
-  endfunction()
+  if(LAT_BUILD_TRACE)
+    target_link_libraries(lat_instrument PRIVATE lat_trace)
+    target_compile_definitions(lat_instrument PRIVATE LAT_HAS_TRACE)
+  endif()
+  include(cmake/latInstrumentation.cmake)
 endif()
 
 # --- Kurulum ve find_package(lat CONFIG REQUIRED) paketi ---------------------
@@ -80,6 +80,9 @@ if(LAT_INSTALL)
   set(LAT_INSTALL_TOOLSDIR "${CMAKE_INSTALL_DATADIR}/lat/tools")
 
   set(_lat_install_targets lat)
+  if(LAT_BUILD_TRACE)
+    list(APPEND _lat_install_targets lat_trace)
+  endif()
   if(LAT_BUILD_INSTRUMENT)
     list(APPEND _lat_install_targets lat_instrument)
   endif()
@@ -95,8 +98,16 @@ if(LAT_INSTALL)
   )
   install(FILES
     tools/plot_profile.py
+    tools/resolve_symbols.py
+    tools/source_correlation.py
     tools/html_report.py
     tools/flamegraph.py
+    tools/trace_report.py
+    tools/check_regression.py
+    tools/serve_profile.py
+    tools/sample_profile.py
+    tools/trace.html
+    tools/source_view.js
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
   )
   install(EXPORT latTargets
@@ -118,6 +129,8 @@ if(LAT_INSTALL)
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/latConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/latConfigVersion.cmake
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latInstrumentation.cmake
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/latReportFilter.cpp.in
     DESTINATION ${LAT_INSTALL_CMAKEDIR}
   )
 endif()
@@ -129,11 +142,20 @@ if(LAT_BUILD_EXAMPLES)
     target_link_libraries(${ex} PRIVATE lat)
   endforeach()
 
+  if(LAT_BUILD_TRACE)
+    add_executable(trace_demo examples/trace_demo.cpp)
+    target_link_libraries(trace_demo PRIVATE lat::trace)
+  endif()
+
   # Aynı kod, iki mod:
   add_executable(profile_demo_scope examples/profile_demo.cpp)
   target_link_libraries(profile_demo_scope PRIVATE lat)
 
   if(LAT_BUILD_INSTRUMENT)
+    if(LAT_BUILD_TRACE)
+      add_subdirectory(examples/mode_b)
+      set_target_properties(mode_b_demo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
     add_executable(profile_demo_instr examples/profile_demo.cpp)
     target_compile_definitions(profile_demo_instr PRIVATE LAT_DISABLE)
     lat_enable_instrumentation(profile_demo_instr)
@@ -143,7 +165,7 @@ endif()
 # --- Testler --------------------------------------------------------------
 if(LAT_BUILD_TESTS)
   enable_testing()
-  foreach(t clock histogram overhead scope export bench rate timeseries)
+  foreach(t clock cpu histogram overhead scope export bench rate timeseries)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE lat)
     add_test(NAME ${t} COMMAND test_${t})
@@ -155,17 +177,71 @@ if(LAT_BUILD_TESTS)
   target_compile_definitions(test_clock_chrono PRIVATE LAT_FORCE_CHRONO)
   add_test(NAME clock_chrono COMMAND test_clock_chrono)
 
+  if(TARGET mode_b_demo)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output")
+    add_test(NAME mode_b_demo COMMAND mode_b_demo)
+    set_tests_properties(mode_b_demo PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output"
+      FIXTURES_SETUP mode_b_capture)
+  endif()
+  if(LAT_BUILD_TRACE)
+    add_executable(test_metrics tests/test_metrics.cpp)
+    target_link_libraries(test_metrics PRIVATE lat::trace)
+    add_test(NAME metrics COMMAND test_metrics)
+    add_executable(test_trace tests/test_trace.cpp)
+    target_link_libraries(test_trace PRIVATE lat::trace)
+    add_test(NAME trace COMMAND test_trace)
+    if(LAT_BUILD_INSTRUMENT)
+      add_executable(test_trace_hooks tests/test_trace_hooks.cpp)
+      lat_enable_instrumentation(test_trace_hooks EXCLUDE_STDLIB ON EXCLUDE_NAMESPACES hidden)
+      add_test(NAME trace_hooks COMMAND test_trace_hooks)
+    endif()
+  endif()
+
   # Mod B (-finstrument-functions) testi.
-  if(LAT_BUILD_INSTRUMENT)
+  if(LAT_BUILD_INSTRUMENT AND NOT LAT_REALTIME_SAFE)
     add_executable(test_instrument tests/test_instrument.cpp)
     target_link_libraries(test_instrument PRIVATE lat)
     lat_enable_instrumentation(test_instrument)
     add_test(NAME instrument COMMAND test_instrument)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set_tests_properties(instrument PROPERTIES ENVIRONMENT "LAT_PIN_CPU=current")
+    endif()
+
+    set(_lat_wrapper_dir "")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$" AND LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS
+       AND NOT LAT_CAN_EXCLUDE_INSTRUMENT_FILES)
+      _lat_clang_stdlib_wrappers(_lat_wrapper_dir)
+    endif()
+    if(_lat_wrapper_dir)
+      foreach(mode IN ITEMS ON OFF)
+        add_library(vector_probe_${mode} STATIC tests/vector_probe.cpp)
+        target_compile_options(vector_probe_${mode} PRIVATE -O0)
+        lat_enable_instrumentation(vector_probe_${mode} EXCLUDE_STDLIB ${mode})
+        # Link the instrumented object directly to our hook counter, bypassing
+        # both the report filter and the regular instrumentation runtime.
+        add_executable(test_hooks_${mode} tests/test_hooks.cpp $<TARGET_OBJECTS:vector_probe_${mode}>)
+        target_link_libraries(test_hooks_${mode} PRIVATE lat)
+        add_test(NAME clang_stdlib_${mode} COMMAND test_hooks_${mode} ${mode})
+      endforeach()
+    endif()
   endif()
 
   # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
+    if(TARGET mode_b_demo)
+      add_test(NAME mode_b_capture COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mode_b_demo.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output")
+      set_tests_properties(mode_b_capture PROPERTIES FIXTURES_REQUIRED mode_b_capture)
+      add_test(NAME mode_b_reports COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/mode_b/run.py"
+        --app "$<TARGET_FILE:mode_b_demo>" --runs 2 --out "${CMAKE_CURRENT_BINARY_DIR}/mode-b-reports")
+    endif()
+    add_test(NAME trace_reports COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reports.py)
     add_test(NAME plot_tools COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plot.py)
+    add_test(NAME source_correlation COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_source_correlation.py)
+    add_test(NAME resolve_symbols COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resolve_symbols.py)
   endif()
 endif()

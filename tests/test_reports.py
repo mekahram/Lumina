@@ -1,0 +1,144 @@
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import trace_report as report
+import resolve_symbols
+import serve_profile
+import sample_profile
+import check_regression as checks
+
+
+def fixture():
+    entries = [dict(id=i, name=name, kind="scope", calls=1, budget_ns=1, violations=0,
+                    value=0, min_ns=5, max_ns=5, p99_ns=5, p50_ns=5, total_ns=5)
+               for i, name in enumerate(["outer", "inner", "</script>"])]
+    thread = dict(id=1, name="IO", entries=entries, dropped=0, incomplete=0, overflow=0, migrations=1)
+    return dict(mode="trace", version=1, threads=[thread], resolution_ns=1, overhead_ns=2,
+                storage_bytes=500, clock="test", rejected=0,
+                events=[[1, 0, 100, 50, 0, 2, 3, 0], [1, 1, 105, 20, 2, 2, 2, 0],
+                        [1, 2, 130, 5, 1, 3, 3, 0]])
+
+
+class Reports(unittest.TestCase):
+    def test_regression(self):
+        self.assertAlmostEqual(checks.stats([1, 2, 3])["stddev_ns"], 1)
+        self.assertIsNone(checks.stats([1])["ci95_ns"])
+        self.assertLess(checks.stats([1, 2, 3])["ci95_ns"][0], 2)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "report.json"
+            f.write_text(json.dumps(fixture()))
+            base = checks.series([f, f], "p99", True)
+            self.assertTrue(checks.compare(base, {}, 0, 0)[0]["failed"])
+            self.assertFalse(checks.compare(base, base, 0, 0)[0]["failed"])
+            classic = {"mode": "bench", "entries": [dict(name="bench", calls=2, percentiles_ns={"99": 6})]}
+            f.write_text(json.dumps(classic))
+            other = checks.series([f], "p99", False)
+            self.assertTrue(checks.compare({"bench": checks.stats([5])}, other, 10, 0)[0]["failed"])
+
+    def test_live(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/"live.json"
+            live = serve_profile.Snapshot(p)
+            live.refresh()
+            self.assertFalse(live.page)
+            p.write_text(json.dumps(fixture()))
+            live.refresh()
+            previous = live.page
+            self.assertIn(live.revision.encode(), previous)
+            self.assertNotIn(b"LAT_REVISION", previous)
+            p.write_text("{")
+            live.refresh()
+            self.assertEqual(live.page, previous)
+            p.write_text(json.dumps(dict(fixture(), clock="next")))
+            live.refresh()
+            self.assertNotEqual(live.page, previous)
+
+    def test_windows_recording(self):
+        with tempfile.TemporaryDirectory() as d, patch("sample_profile.subprocess.run") as run:
+            p = Path(d)/"sample.etl"
+            run.side_effect = [None, OSError("workload failed"), None]
+            with self.assertRaises(OSError):
+                sample_profile.record_windows(["workload.exe"], p)
+            start, workload, stop = [call[0][0] for call in run.call_args_list]
+            self.assertEqual(start[-2:], stop[-2:])
+            self.assertEqual(workload, ["workload.exe"])
+            self.assertEqual(stop[:2], ["wpr", "-stop"])
+            run.reset_mock()
+            run.side_effect = OSError("recording unavailable")
+            with self.assertRaises(OSError):
+                sample_profile.record_windows(["x"], p)
+            self.assertEqual(run.call_count, 1)
+
+    def test_samples(self):
+        perf = ["app 1 cycles:", "   12 foo+0x4 (foo.so)", "   13 main (app)", "",
+                "app 1 cycles:", "   14 worker (app)"]
+        self.assertEqual(sample_profile.convert(sample_profile.perf_rows(perf), 1000),
+                         [(["main", "foo"], 1000000), (["worker"], 1000000)])
+        rows = sample_profile.csv_rows(["Stack,CPU,Count", "main;run,2,4"])
+        self.assertEqual(sample_profile.convert(rows, 100), [(["CPU 2", "main", "run"], 40000000)])
+        with self.assertRaises(ValueError):
+            sample_profile.convert([], 100)
+
+    def test_trace(self):
+        data = fixture()
+        self.assertEqual(report.index(data)[1:], ([-1, 0, 0], [25, 20, 5]))
+        self.assertIn("IO;inner;outer 20", report.folded(data, "1", True))
+        self.assertIn("IO;outer 25", report.folded(data, "IO"))
+        chrome = report.perfetto(data)["traceEvents"]
+        self.assertEqual(chrome[0]["args"]["name"], "IO")
+        self.assertEqual(chrome[1]["dur"], 0.05)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "run.lat"
+            events = data.pop("events")
+            meta = json.dumps(data).encode()
+            p.write_bytes(b"LAT1"+len(meta).to_bytes(8, "little")+meta+
+                          b"".join(report.EVENT.pack(*e) for e in events))
+            self.assertEqual(report.index(report.read(p))[2], [25, 20, 5])
+            p.write_bytes(p.read_bytes()[:-1])
+            with self.assertRaises(ValueError):
+                report.read(p)
+
+    def test_symbols(self):
+        data = fixture()
+        slot = data["threads"][0]["entries"][0]
+        slot.update(name="0x42")
+        self.assertEqual(resolve_symbols.resolve(data, Path("missing")), (0, 0))
+        slot.update(kind="function")
+        with self.assertRaises(FileNotFoundError):
+            resolve_symbols.resolve(data, Path("missing"))
+
+    def test_diff_and_html(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d)/"a.folded", Path(d)/"b.folded"
+            a.write_text("A;B 10\nA;B 20\n")
+            b.write_text("A;C 40\n")
+            diff = report.differential([a, b])
+            root = diff["diff"]
+            self.assertEqual((root["before"], root["after"]), (30, 40))
+            self.assertEqual(len(root["children"][0]["children"]), 2)
+            for data in [fixture(), diff]:
+                page = report.render(data, "</script>")
+                self.assertEqual(page.count("</script>"), 2)
+                if shutil.which("node"):
+                    script = page.split("<script>")[1].split("</script>")[0]
+                    payload = page.split('id="payload">')[1].split("</script>")[0]
+                    mock = """
+const elements={}, window={devicePixelRatio:1};
+function element(){return {children:[], style:{},clientWidth:1100,value:"",
+  append(c){this.children.push(c)},replaceChildren(){this.children=[]},
+  setAttribute(){},getContext(){return {scale(){},fillRect(){},fillText(){}}}}}
+const document={createElement:element,getElementById:k=>elements[k]||(elements[k]=element())};
+document.getElementById("payload").textContent=""" + json.dumps(payload) + ";"
+                    subprocess.run(["node"], input=mock+script+"\nsearch.oninput();", text=True, check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

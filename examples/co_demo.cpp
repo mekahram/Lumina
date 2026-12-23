@@ -14,11 +14,13 @@ int main() {
     auto work = [&] {
         std::uint64_t x = static_cast<std::uint64_t>(call);
         lat::do_not_optimize(x);
-        for (int i = 0; i < 100; ++i) x = (x ^ (x >> 29)) * 6364136223846793005ULL;
+        for (int i = 0; i < 100; ++i)
+            x = (x ^ (x >> 29)) * 6364136223846793005ULL;
         lat::do_not_optimize(x);
-        if (++call % 20000 == 0) {                 // nadir takılma: 2 ms
+        if (++call % 20000 == 0) {  // nadir takılma: 2 ms
             lat::ticks_t until = lat::Clock::start() + conv.from_ns(2e6);
-            while (lat::Clock::start() < until) {}
+            while (lat::Clock::start() < until) {
+            }
         }
     };
 

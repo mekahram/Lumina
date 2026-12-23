@@ -18,25 +18,29 @@
 //   - sadece adres verir; isim için dladdr + demangle kullanıyoruz.
 
 #include <lat/clock.hpp>
+#ifdef LAT_HAS_TRACE
+#include <lat/trace.hpp>
+#endif
+#include <lat/cpu.hpp>
 #include <lat/histogram.hpp>
 #include <lat/overhead.hpp>
 #include <lat/profile_report.hpp>
 #include <lat/export.hpp>
 
 #if __has_include(<cxxabi.h>)
-  #include <cxxabi.h>
-  #define LAT_HAS_CXXABI 1
+#include <cxxabi.h>
+#define LAT_HAS_CXXABI 1
 #endif
 
-#if (defined(__VXWORKS__) || defined(__vxworks)) && defined(_WRS_KERNEL) && \
+#if (defined(__VXWORKS__) || defined(__vxworks)) && defined(_WRS_KERNEL) &&                        \
     __has_include(<symLib.h>) && __has_include(<sysSymTbl.h>)
-  #include <vxWorks.h>
-  #include <symLib.h>
-  #include <sysSymTbl.h>
-  #define LAT_SYMBOL_VXWORKS_DKM 1
+#include <vxWorks.h>
+#include <symLib.h>
+#include <sysSymTbl.h>
+#define LAT_SYMBOL_VXWORKS_DKM 1
 #elif __has_include(<dlfcn.h>)
-  #include <dlfcn.h>
-  #define LAT_SYMBOL_DLADDR 1
+#include <dlfcn.h>
+#define LAT_SYMBOL_DLADDR 1
 #endif
 
 #include <algorithm>
@@ -48,6 +52,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -60,7 +65,8 @@ constexpr int kMaxFlameDepth = 64;
 constexpr std::size_t kTableBits = 12;
 constexpr std::size_t kTableSize = std::size_t{1} << kTableBits;  // thread başına 4096 fonksiyon
 constexpr std::size_t kStackTableBits = 12;
-constexpr std::size_t kStackTableSize = std::size_t{1} << kStackTableBits;  // 4096 benzersiz yığın yolu
+constexpr std::size_t kStackTableSize = std::size_t{1}
+                                        << kStackTableBits;  // 4096 benzersiz yığın yolu
 
 struct Frame {
     void* fn;
@@ -75,8 +81,8 @@ struct FnSlot {
 };
 
 struct StackSlot {
-    std::uint64_t hash = 0;    // 0 = boş slot
-    void** frames = nullptr;   // ilk görülüşte bir kez ayrılır
+    std::uint64_t hash = 0;   // 0 = boş slot
+    void** frames = nullptr;  // ilk görülüşte bir kez ayrılır
     int depth = 0;
     std::uint64_t calls = 0;
     lat::ticks_t self_ticks = 0;
@@ -94,6 +100,7 @@ struct ThreadState {
 struct Global {
     std::mutex mu;
     std::vector<ThreadState*> threads;
+    std::vector<std::string> includes, excludes;
 };
 
 // Kasıtlı sızıntı: program kapanırken bile kancalar çağrılabilir.
@@ -104,6 +111,7 @@ LAT_NO_INSTR Global& global() {
 
 std::atomic<bool> g_disabled{false};
 std::atomic<bool> g_reported{false};
+bool g_exclude_stdlib = false;
 
 thread_local ThreadState* t_state = nullptr;
 // Yeniden giriş koruması: kanca içindeyken (ör. ilk kayıtta new çağırırken)
@@ -112,6 +120,7 @@ thread_local bool t_busy = false;
 
 LAT_NO_INSTR ThreadState* state() {
     if (!t_state) {
+        lat::prepare_measurement_thread();
         auto* s = new ThreadState;
         std::lock_guard<std::mutex> lk(global().mu);
         global().threads.push_back(s);
@@ -128,7 +137,7 @@ LAT_NO_INSTR lat::Histogram<>* lookup(ThreadState* s, void* fn) {
     for (std::size_t probe = 0; probe < kTableSize; ++probe, i = (i + 1) & (kTableSize - 1)) {
         FnSlot& slot = s->table[i];
         if (slot.fn == fn) return slot.hist;
-        if (slot.fn == nullptr) {               // ilk görülüş: bir kerelik ayırma
+        if (slot.fn == nullptr) {  // ilk görülüş: bir kerelik ayırma
             slot.hist = new lat::Histogram<>;
             slot.fn = fn;
             return slot.hist;
@@ -154,15 +163,15 @@ LAT_NO_INSTR void record_stack(ThreadState* s, int depth, std::uint64_t hash,
     for (std::size_t probe = 0; probe < kStackTableSize;
          ++probe, i = (i + 1) & (kStackTableSize - 1)) {
         StackSlot& slot = s->stacks[i];
-        if (slot.hash == hash && slot.depth == n &&
-            slot.frames[n - 1] == s->stack[n - 1].fn) {
+        if (slot.hash == hash && slot.depth == n && slot.frames[n - 1] == s->stack[n - 1].fn) {
             slot.self_ticks += self_ticks;
             ++slot.calls;
             return;
         }
         if (slot.hash == 0) {
             auto* arr = new void*[static_cast<std::size_t>(n)];
-            for (int k = 0; k < n; ++k) arr[k] = s->stack[k].fn;
+            for (int k = 0; k < n; ++k)
+                arr[k] = s->stack[k].fn;
             slot.frames = arr;
             slot.depth = n;
             slot.self_ticks = self_ticks;
@@ -181,7 +190,45 @@ LAT_NO_INSTR std::string sanitize_frame(std::string s) {
     return s;
 }
 
+// Find the qualified function name after a possible template return type.
+// Ignore namespaces inside parameter lists and template arguments.
+LAT_NO_INSTR std::string_view qualified_name(std::string_view name) {
+    std::size_t start = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!depth && (c == '(' || name.substr(i, 8) == "operator")) break;
+        if (c == '<') ++depth;
+        if (c == '>' && depth) --depth;
+        if (!depth && (c == ' ' || c == '*' || c == '&')) start = i + 1;
+    }
+    return name.substr(start);
+}
+
+LAT_NO_INSTR bool matches_namespace(std::string_view name, const std::vector<std::string>& rules) {
+    for (const auto& prefix : rules)
+        if (name.substr(0, prefix.size()) == prefix) return true;
+    return false;
+}
+
+// Match the enclosing namespace in the Itanium ABI name so an application
+// function taking std::string remains visible. St encodes std:: and the
+// other substitutions below cover allocator, strings and stream classes.
+LAT_NO_INSTR bool stdlib_symbol(std::string_view name) {
+    if (name.substr(0, 2) != "_Z") return false;
+    name.remove_prefix(2);
+    if (!name.empty() && name.front() == 'N') {
+        name.remove_prefix(1);
+        while (!name.empty() &&
+               std::string_view("rVKRO").find(name.front()) != std::string_view::npos)
+            name.remove_prefix(1);
+    }
+    return name.size() >= 2 && name[0] == 'S' &&
+           std::string_view("tabsiod").find(name[1]) != std::string_view::npos;
+}
+
 LAT_NO_INSTR std::string demangle_name(const char* raw) {
+    if (g_exclude_stdlib && stdlib_symbol(raw)) return {};
 #if defined(LAT_HAS_CXXABI)
     int status = 0;
     char* dem = abi::__cxa_demangle(raw, nullptr, nullptr, &status);
@@ -213,7 +260,8 @@ LAT_NO_INSTR std::string symbol_name(void* fn) {
     // İsim yok (static fonksiyon ya da -rdynamic yok): modül + offset ver,
     // Linux'ta `addr2line -fCe <program> 0xOFFSET`, macOS'ta `atos` ile çözülür.
     char buf[64];
-    auto off = reinterpret_cast<std::uintptr_t>(fn) - reinterpret_cast<std::uintptr_t>(info.dli_fbase);
+    auto off =
+        reinterpret_cast<std::uintptr_t>(fn) - reinterpret_cast<std::uintptr_t>(info.dli_fbase);
     std::snprintf(buf, sizeof buf, "?? +0x%llx", static_cast<unsigned long long>(off));
     return buf;
 #else
@@ -223,6 +271,18 @@ LAT_NO_INSTR std::string symbol_name(void* fn) {
                   static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(fn)));
     return buf;
 #endif
+}
+
+LAT_NO_INSTR std::string filtered_name(void* fn) {
+    auto& g = global();
+    auto name = sanitize_frame(symbol_name(fn));
+    if (!g.includes.empty() || !g.excludes.empty()) {
+        auto qualified = qualified_name(name);
+        if ((!g.includes.empty() && !matches_namespace(qualified, g.includes)) ||
+            matches_namespace(qualified, g.excludes))
+            return {};
+    }
+    return name;
 }
 
 char g_dummy_fn;  // kanca vergisini ölçmek için sahte "fonksiyon adresi"
@@ -238,11 +298,16 @@ extern "C" {
 LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
+#ifdef LAT_HAS_TRACE
+    if (lat::profiler::detail::hook(fn, true, filtered_name)) {
+        t_busy = false;
+        return;
+    }
+#endif
     ThreadState* s = state();
     int d = s->depth++;
     if (d < kMaxDepth) {
-        std::uint64_t parent_hash =
-            (d > 0) ? s->stack[d - 1].path_hash : 0xCBF29CE484222325ULL;
+        std::uint64_t parent_hash = (d > 0) ? s->stack[d - 1].path_hash : 0xCBF29CE484222325ULL;
         s->stack[d].fn = fn;
         s->stack[d].child_ticks = 0;
         s->stack[d].path_hash = mix_stack_hash(parent_hash, fn);
@@ -254,7 +319,13 @@ LAT_NO_INSTR void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
 LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
-    lat::ticks_t t1 = lat::Clock::stop();      // saat EN ÖNCE okunur
+#ifdef LAT_HAS_TRACE
+    if (lat::profiler::detail::hook(fn, false, filtered_name)) {
+        t_busy = false;
+        return;
+    }
+#endif
+    lat::ticks_t t1 = lat::Clock::stop();  // saat EN ÖNCE okunur
     ThreadState* s = state();
     if (s->depth > 0) {
         int d = --s->depth;
@@ -263,8 +334,10 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
             lat::ticks_t self =
                 total > s->stack[d].child_ticks ? (total - s->stack[d].child_ticks) : 0;
             if (d > 0) s->stack[d - 1].child_ticks += total;
-            if (auto* h = lookup(s, fn)) h->record(total);
-            else ++s->dropped;
+            if (auto* h = lookup(s, fn))
+                h->record(total);
+            else
+                ++s->dropped;
             record_stack(s, d + 1, s->stack[d].path_hash, self);
         } else {
             ++s->dropped;  // eşleşmeyen çıkış (longjmp vb.)
@@ -277,7 +350,32 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
 
 namespace lat {
 
+namespace detail {
+LAT_NO_INSTR void configure_report_filters(bool hide_stdlib, const char* includes,
+                                           const char* excludes) noexcept {
+    // A final executable can link multiple instrumented static libraries.
+    const bool busy = t_busy;
+    t_busy = true;
+    auto& g = global();
+    g_exclude_stdlib |= hide_stdlib;
+    auto append = [](std::vector<std::string>& rules, std::string_view list) {
+        while (!list.empty()) {
+            auto pos = list.find(',');
+            rules.emplace_back(std::string(list.substr(0, pos)) + "::");
+            if (pos == std::string_view::npos) break;
+            list.remove_prefix(pos + 1);
+        }
+    };
+    append(g.includes, includes);
+    append(g.excludes, excludes);
+    t_busy = busy;
+}
+}  // namespace detail
+
 LAT_NO_INSTR void instrument_report(std::FILE* out) {
+#ifdef LAT_HAS_TRACE
+    if (profiler::detail::managed()) return;
+#endif
     if (g_reported.exchange(true, std::memory_order_acq_rel)) return;
     Global& g = global();
 
@@ -331,20 +429,27 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     std::unordered_map<void*, std::string> sym_cache;
     auto resolve = [&](void* fn) -> const std::string& {
         auto it = sym_cache.find(fn);
-        if (it == sym_cache.end()) it = sym_cache.emplace(fn, sanitize_frame(symbol_name(fn))).first;
+        if (it == sym_cache.end()) {
+            it = sym_cache.emplace(fn, filtered_name(fn)).first;
+        }
         return it->second;
     };
 
     std::vector<ProfileEntry> entries;
-    for (auto& [fn, h] : merged) entries.push_back({resolve(fn), std::move(h)});
+    for (auto& [fn, h] : merged) {
+        const auto& name = resolve(fn);
+        if (!name.empty()) entries.push_back({name, std::move(h)});
+    }
 
     std::fprintf(out, "\n== lat profil (-finstrument-functions) | saat: %s, %.3f GHz ==\n",
                  Clock::name, conv.ghz());
-    std::fprintf(out, "Dikkat: sureler KAPSAYICI. Her alt cagri ebeveyne ~%.1f ns kanca vergisi ekler.\n",
-                 tax_ns);
+    std::fprintf(
+        out, "Dikkat: sureler KAPSAYICI. Her alt cagri ebeveyne ~%.1f ns kanca vergisi ekler.\n",
+        tax_ns);
     print_profile(entries, conv, ov.min, out);
-    write_profile_from_env(entries, conv, ov.min,
-                           ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
+    write_profile_from_env(
+        entries, conv, ov.min,
+        ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min), tax_ns});
 
     // LAT_FLAMEGRAPH=stacks.folded verilmişse Brendan Gregg folded-stack çıktısı yaz.
     if (const char* fg_path = std::getenv("LAT_FLAMEGRAPH"); fg_path && *fg_path) {
@@ -354,15 +459,21 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
                 if (slot.hash == 0 || slot.depth <= 0 || slot.self_ticks == 0) continue;
                 bool has_dummy = false;
                 for (int k = 0; k < slot.depth; ++k) {
-                    if (slot.frames[k] == dummy) { has_dummy = true; break; }
+                    if (slot.frames[k] == dummy) {
+                        has_dummy = true;
+                        break;
+                    }
                 }
                 if (has_dummy) continue;
                 std::string path;
                 for (int k = 0; k < slot.depth; ++k) {
-                    if (k > 0) path += ';';
-                    path += resolve(slot.frames[k]);
+                    const auto& name = resolve(slot.frames[k]);
+                    if (name.empty()) continue;
+                    if (!path.empty()) path += ';';
+                    path += name;
                 }
-                folded[path] += slot.self_ticks;
+                // Attribute hidden work to the nearest visible caller.
+                if (!path.empty()) folded[path] += slot.self_ticks;
             }
         }
         std::FILE* fg = std::fopen(fg_path, "w");

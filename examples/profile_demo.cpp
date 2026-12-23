@@ -35,9 +35,10 @@ LAT_NOINLINE bool risk_check(std::int64_t px) {
 LAT_NOINLINE void update_book(Book& b, std::int64_t px, std::uint64_t seq) {
     LAT_FUNCTION();
     b.levels[px & 63] += px;
-    if (seq % 1000 == 0) {                 // binde bir "pahalı yol": kuyruk (tail) yaratır
+    if (seq % 1000 == 0) {  // binde bir "pahalı yol": kuyruk (tail) yaratır
         for (int r = 0; r < 50; ++r)
-            for (auto& l : b.levels) l = (l * 7 + r) & 0xFFFFF;
+            for (auto& l : b.levels)
+                l = (l * 7 + r) & 0xFFFFF;
     }
 }
 
@@ -51,7 +52,8 @@ static void worker(int id, int n) {
     Book book;
     Msg m;
     std::snprintf(m.text, sizeof m.text, "BUY 100 @ %d.%02d", 1000 + id, 25);
-    for (int i = 0; i < n; ++i) on_message(book, m, static_cast<std::uint64_t>(i));
+    for (int i = 0; i < n; ++i)
+        on_message(book, m, static_cast<std::uint64_t>(i));
     volatile auto sink = book.levels[0];  // sonucu kullan
     (void)sink;
 }
@@ -64,8 +66,10 @@ int main() {
 #endif
 
     std::vector<std::thread> ts;
-    for (int id = 0; id < 2; ++id) ts.emplace_back(worker, id, 1000000);
-    for (auto& t : ts) t.join();
+    for (int id = 0; id < 2; ++id)
+        ts.emplace_back(worker, id, 1000000);
+    for (auto& t : ts)
+        t.join();
 
 #ifndef LAT_DISABLE
     lat::profile_report();

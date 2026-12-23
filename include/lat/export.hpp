@@ -15,6 +15,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <locale>
 #include <string>
 #include <vector>
 #include "clock.hpp"
@@ -24,11 +27,11 @@
 namespace lat {
 
 struct ProfileMeta {
-    const char* mode;            // "scope" ya da "instrument"
-    const char* clock;           // Clock::name
+    const char* mode;   // "scope" ya da "instrument"
+    const char* clock;  // Clock::name
     double ghz;
-    double overhead_ns;          // düşülen saat vergisi
-    double hook_tax_ns = 0.0;    // sadece Mod B: alt çağrı başına ebeveyne eklenen vergi
+    double overhead_ns;        // düşülen saat vergisi
+    double hook_tax_ns = 0.0;  // sadece Mod B: alt çağrı başına ebeveyne eklenen vergi
 };
 
 namespace detail {
@@ -37,28 +40,31 @@ inline double fixed_ns(std::uint64_t v, const TickConverter& conv, ticks_t ov) {
     return conv.to_ns(v > ov ? v - ov : ticks_t{0});
 }
 
-inline double fixed_total_ns(const Histogram<>& h, const TickConverter& conv, ticks_t ov) {
-    double t = static_cast<double>(h.total()) - static_cast<double>(h.count()) * static_cast<double>(ov);
-    return conv.to_ns(t > 0 ? t : 0.0);
-}
-
 inline std::string json_escape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 2);
     for (char c : s) {
         switch (c) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof buf, "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += c;
-                }
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof buf, "\\u%04x", c);
+                out += buf;
+            } else {
+                out += c;
+            }
         }
     }
     return out;
@@ -68,8 +74,35 @@ inline std::string json_escape(const std::string& s) {
 inline std::string csv_escape(const std::string& s) {
     if (s.find_first_of(",\"\n\r") == std::string::npos) return s;
     std::string out = "\"";
-    for (char c : s) { if (c == '"') out += '"'; out += c; }
+    for (char c : s) {
+        if (c == '"') out += '"';
+        out += c;
+    }
     return out + "\"";
+}
+
+// Vergi düşülünce sıfıra kırpılan kovaları tek bir satırda birleştir.
+template <unsigned S>
+inline void write_buckets(std::ostream& out, const Histogram<S>& h, const TickConverter& conv,
+                          ticks_t ov) {
+    const char* separator = "";
+    std::uint64_t zeros = 0;
+    for (std::size_t i = 0; i < Histogram<S>::kBucketCount; ++i) {
+        const auto count = h.count_at_index(i);
+        if (!count) continue;
+        const auto hi = Histogram<S>::highest_of(i);
+        if (hi <= ov) {
+            zeros += count;
+            continue;
+        }
+        if (zeros) {
+            out << "[0.00, " << zeros << "], ";
+            zeros = 0;
+        }
+        out << separator << '[' << fixed_ns(hi, conv, ov) << ", " << count << ']';
+        separator = ", ";
+    }
+    if (zeros) out << "[0.00, " << zeros << ']';
 }
 
 constexpr double kExportPercentiles[] = {50.0, 90.0, 99.0, 99.9, 99.99};
@@ -78,84 +111,64 @@ constexpr double kExportPercentiles[] = {50.0, 90.0, 99.0, 99.9, 99.99};
 
 inline bool write_profile_csv(const std::vector<ProfileEntry>& entries, const TickConverter& conv,
                               ticks_t ov, const ProfileMeta& meta, const char* path) {
-    std::FILE* f = std::fopen(path, "w");
+    std::ofstream f(path);
     if (!f) return false;
-    // Üst bilgi yorum satırı olarak (pandas: read_csv(..., comment='#')).
-    std::fprintf(f, "# mode=%s clock=%s ghz=%.4f overhead_ns=%.2f hook_tax_ns=%.2f\n", meta.mode,
-                 meta.clock, meta.ghz, meta.overhead_ns, meta.hook_tax_ns);
-    std::fprintf(f, "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n");
+    f.imbue(std::locale::classic());
+    f << "# mode=" << meta.mode << " clock=" << meta.clock << " ghz=" << std::fixed
+      << std::setprecision(4) << meta.ghz << " overhead_ns=" << std::setprecision(2)
+      << meta.overhead_ns << " hook_tax_ns=" << meta.hook_tax_ns << '\n'
+      << "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n";
     for (const auto& e : entries) {
         const auto& h = *e.hist;
-        double total = detail::fixed_total_ns(h, conv, ov);
-        std::fprintf(f, "%s,%llu,%.1f,%.2f,%.2f", detail::csv_escape(e.name).c_str(),
-                     static_cast<unsigned long long>(h.count()), total,
-                     h.count() ? total / static_cast<double>(h.count()) : 0.0,
-                     detail::fixed_ns(h.min(), conv, ov));
+        const double total = detail::fixed_total_ns(h, conv, ov);
+        f << detail::csv_escape(e.name) << ',' << h.count() << ',' << std::setprecision(1) << total
+          << ',' << std::setprecision(2) << (h.count() ? total / h.count() : 0.0) << ','
+          << detail::fixed_ns(h.min(), conv, ov);
         for (double p : detail::kExportPercentiles)
-            std::fprintf(f, ",%.2f", detail::fixed_ns(h.percentile(p), conv, ov));
-        std::fprintf(f, ",%.2f\n", detail::fixed_ns(h.max(), conv, ov));
+            f << ',' << detail::fixed_ns(h.percentile(p), conv, ov);
+        f << ',' << detail::fixed_ns(h.max(), conv, ov) << '\n';
     }
-    return std::fclose(f) == 0;
+    f.close();
+    return !f.fail();
 }
 
 inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const TickConverter& conv,
                                ticks_t ov, const ProfileMeta& meta, const char* path) {
-    std::FILE* f = std::fopen(path, "w");
+    std::ofstream f(path);
     if (!f) return false;
-    std::fprintf(f,
-                 "{\n  \"mode\": \"%s\",\n  \"clock\": \"%s\",\n  \"ghz\": %.4f,\n"
-                 "  \"overhead_ns\": %.2f,\n  \"hook_tax_ns\": %.2f,\n  \"entries\": [",
-                 detail::json_escape(meta.mode).c_str(), detail::json_escape(meta.clock).c_str(),
-                 meta.ghz, meta.overhead_ns, meta.hook_tax_ns);
+    f.imbue(std::locale::classic());
+    f << "{\n  \"mode\": \"" << detail::json_escape(meta.mode) << "\",\n  \"clock\": \""
+      << detail::json_escape(meta.clock) << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4)
+      << meta.ghz << ",\n  \"overhead_ns\": " << std::setprecision(2) << meta.overhead_ns
+      << ",\n  \"hook_tax_ns\": " << meta.hook_tax_ns << ",\n  \"entries\": [";
     bool first = true;
     for (const auto& e : entries) {
         const auto& h = *e.hist;
-        double total = detail::fixed_total_ns(h, conv, ov);
-        std::fprintf(f, "%s\n    {\n      \"name\": \"%s\",\n      \"calls\": %llu,\n"
-                        "      \"total_ns\": %.1f,\n      \"mean_ns\": %.2f,\n      \"min_ns\": %.2f,\n"
-                        "      \"max_ns\": %.2f,\n      \"percentiles_ns\": {",
-                     first ? "" : ",", detail::json_escape(e.name).c_str(),
-                     static_cast<unsigned long long>(h.count()), total,
-                     h.count() ? total / static_cast<double>(h.count()) : 0.0,
-                     detail::fixed_ns(h.min(), conv, ov), detail::fixed_ns(h.max(), conv, ov));
+        const double total = detail::fixed_total_ns(h, conv, ov);
+        if (!first) f << ',';
         first = false;
+        f << "\n    {\n      \"name\": \"" << detail::json_escape(e.name)
+          << "\",\n      \"calls\": " << h.count()
+          << ",\n      \"total_ns\": " << std::setprecision(1) << total
+          << ",\n      \"mean_ns\": " << std::setprecision(2)
+          << (h.count() ? total / h.count() : 0.0)
+          << ",\n      \"min_ns\": " << detail::fixed_ns(h.min(), conv, ov)
+          << ",\n      \"max_ns\": " << detail::fixed_ns(h.max(), conv, ov)
+          << ",\n      \"percentiles_ns\": {";
         bool pfirst = true;
         for (double p : detail::kExportPercentiles) {
-            std::fprintf(f, "%s\"%g\": %.2f", pfirst ? "" : ", ", p,
-                         detail::fixed_ns(h.percentile(p), conv, ov));
+            if (!pfirst) f << ", ";
             pfirst = false;
+            f << '"' << std::defaultfloat << std::setprecision(6) << p << "\": " << std::fixed
+              << std::setprecision(2) << detail::fixed_ns(h.percentile(p), conv, ov);
         }
-        // Kovalar: [kovanın üst sınırı (ns), adet]. Sadece boş olmayanlar.
-        // Vergi düşülünce 0 ns'ye kırpılan kovalar tek [0.00, toplam] girişinde birleşir.
-        std::fprintf(f, "},\n      \"buckets\": [");
-        bool bfirst = true;
-        std::uint64_t zero_count = 0;
-        for (std::size_t i = 0; i < Histogram<>::kBucketCount; ++i) {
-            std::uint64_t c = h.count_at_index(i);
-            if (!c) continue;
-            std::uint64_t hi = Histogram<>::highest_of(i);
-            if (hi <= ov) {
-                zero_count += c;
-                continue;
-            }
-            if (zero_count) {
-                std::fprintf(f, "[0.00, %llu]", static_cast<unsigned long long>(zero_count));
-                zero_count = 0;
-                bfirst = false;
-            }
-            std::fprintf(f, "%s[%.2f, %llu]", bfirst ? "" : ", ",
-                         detail::fixed_ns(hi, conv, ov),
-                         static_cast<unsigned long long>(c));
-            bfirst = false;
-        }
-        if (zero_count) {
-            std::fprintf(f, "%s[0.00, %llu]", bfirst ? "" : ", ",
-                         static_cast<unsigned long long>(zero_count));
-        }
-        std::fprintf(f, "]\n    }");
+        f << "},\n      \"buckets\": [";
+        detail::write_buckets(f, h, conv, ov);
+        f << "]\n    }";
     }
-    std::fprintf(f, "\n  ]\n}\n");
-    return std::fclose(f) == 0;
+    f << "\n  ]\n}\n";
+    f.close();
+    return !f.fail();
 }
 
 // Uzantıya göre seç: .json ya da .csv (diğerleri: csv).
@@ -178,7 +191,8 @@ inline void write_profile_from_env(const std::vector<ProfileEntry>& entries,
     std::size_t start = 0;
     while (start <= list.size()) {
         std::size_t comma = list.find(',', start);
-        std::string p = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        std::string p =
+            list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
         if (!p.empty()) write_profile(entries, conv, ov, meta, p);
         if (comma == std::string::npos) break;
         start = comma + 1;

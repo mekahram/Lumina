@@ -17,32 +17,33 @@
 #pragma once
 
 #if defined(_MSC_VER) && !defined(__clang__)
-  #include <intrin.h>
+#include <intrin.h>
 #endif
 
 namespace lat {
 
 #if defined(_MSC_VER) && !defined(__clang__)
-namespace detail { inline void use_char_pointer(char const volatile*) {} }
+namespace detail {
+inline void use_char_pointer(char const volatile*) {}
+}  // namespace detail
 
-template <class T>
-inline void do_not_optimize(T const& value) {
+template <class T> inline void do_not_optimize(T const& value) {
     detail::use_char_pointer(&reinterpret_cast<char const volatile&>(value));
     _ReadWriteBarrier();
 }
-inline void clobber_memory() { _ReadWriteBarrier(); }
+inline void clobber_memory() {
+    _ReadWriteBarrier();
+}
 
 #else
 // const referans: değer okunuyor (register ya da bellek, derleyici seçsin).
-template <class T>
-inline void do_not_optimize(T const& value) {
+template <class T> inline void do_not_optimize(T const& value) {
     asm volatile("" : : "r,m"(value) : "memory");
 }
 
 // const olmayan referans: değer okunuyor VE değişmiş olabilir. Böylece
 // derleyici bir sonraki turda eski değeri kullanıp hesabı atlayamaz.
-template <class T>
-inline void do_not_optimize(T& value) {
+template <class T> inline void do_not_optimize(T& value) {
 #if defined(__clang__)
     asm volatile("" : "+r,m"(value) : : "memory");
 #else
@@ -50,7 +51,9 @@ inline void do_not_optimize(T& value) {
 #endif
 }
 
-inline void clobber_memory() { asm volatile("" : : : "memory"); }
+inline void clobber_memory() {
+    asm volatile("" : : : "memory");
+}
 #endif
 
 }  // namespace lat

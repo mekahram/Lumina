@@ -1,0 +1,92 @@
+// Optional bounded recorder. Link lat::trace for manual scopes or use Mode B.
+#pragma once
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace lat {
+
+struct Config {
+    std::size_t max_threads = 8;
+    std::size_t max_functions = 128;  // per thread, including budget variants
+    std::size_t max_stack_depth = 64;
+    std::size_t events_per_thread = 8192;
+    std::size_t memory_limit = 16 * 1024 * 1024;
+};
+
+// Control operations run on one coordinator. Initialize, start, reset and save
+// require quiescent workers. Prepare each worker before real-time processing.
+bool initialize(Config config = {});
+bool set_thread_name(const char* name) noexcept;
+
+namespace profiler {
+bool start();
+void pause() noexcept;
+void resume() noexcept;
+void reset();
+void stop() noexcept;
+bool running() noexcept;
+bool save(const std::string& path);
+std::size_t storage_bytes() noexcept;
+
+namespace detail {
+enum class Kind : unsigned char {
+    scope,
+    function,
+    period,
+    allocation,
+    release,
+    lock,
+    sample,
+    counter
+};
+struct Token {
+    std::uint64_t epoch;
+    std::size_t depth;
+};
+std::uint64_t capture_epoch() noexcept;
+Token enter(const char* name, std::uint64_t budget_ns, Kind kind,
+            const void* fn = nullptr) noexcept;
+void leave(Token token, std::uint64_t value = 0) noexcept;
+void point(const char* name, Kind kind, std::uint64_t value, std::uint64_t budget_ns = 0) noexcept;
+
+// Close a span on every exit without requiring exception support.
+struct MetricSpan {
+    Token token;
+    std::uint64_t value = 0;
+    MetricSpan(const char* name, Kind kind) noexcept;
+    ~MetricSpan();
+    MetricSpan(const MetricSpan&) = delete;
+    MetricSpan& operator=(const MetricSpan&) = delete;
+};
+
+// Mode B supplies its own symbol resolver. Only the export path invokes it.
+using Resolver = std::string (*)(void*);
+bool hook(void* fn, bool entering, Resolver resolver) noexcept;
+bool managed() noexcept;
+}  // namespace detail
+
+// Names are borrowed until save(). Use string literals or other stable storage.
+class Scope {
+    detail::Token token_;
+
+public:
+    explicit Scope(const char* name, std::chrono::nanoseconds budget = {}) noexcept;
+    ~Scope();
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+};
+}  // namespace profiler
+}  // namespace lat
+
+#define LAT_TRACE_JOIN_IMPL(a, b) a##b
+#define LAT_TRACE_JOIN(a, b) LAT_TRACE_JOIN_IMPL(a, b)
+#if defined(LAT_DISABLE)
+#define LAT_TRACE_SCOPE(name) ((void)0)
+#define LAT_SCOPE_BUDGET(name, budget) ((void)0)
+#else
+#define LAT_TRACE_SCOPE(name) ::lat::profiler::Scope LAT_TRACE_JOIN(lat_trace_, __LINE__)(name)
+#define LAT_SCOPE_BUDGET(name, budget)                                                             \
+    ::lat::profiler::Scope LAT_TRACE_JOIN(lat_trace_, __LINE__)(name, budget)
+#endif

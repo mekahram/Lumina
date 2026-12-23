@@ -1,12 +1,19 @@
 // Dosyaya aktarma testleri: CSV/JSON üretiliyor mu, isimler doğru kaçırılıyor mu?
 #include <lat/lat.hpp>
+#include <clocale>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 static std::string slurp(const std::string& path) {
     std::ifstream in(path);
@@ -15,10 +22,13 @@ static std::string slurp(const std::string& path) {
     return ss.str();
 }
 
-LAT_NOINLINE void work() { LAT_SCOPE("f(int, \"x\")"); }   // virgül ve tırnak içeren zor isim
+LAT_NOINLINE void work() {
+    LAT_SCOPE("f(int, \"x\")");
+}  // virgül ve tırnak içeren zor isim
 
 int main() {
-    for (int i = 0; i < 1000; ++i) work();
+    for (int i = 0; i < 1000; ++i)
+        work();
 
     const std::string csv = "lat_test_out.csv", json = "lat_test_out.json";
     CHECK(lat::profile_save(csv));
@@ -26,8 +36,11 @@ int main() {
 
     std::string c = slurp(csv);
     CHECK(c.rfind("# mode=scope", 0) == 0);
-    CHECK(c.find("name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n") != std::string::npos);
-    CHECK(c.find("\"f(int, \"\"x\"\")\",1000,") != std::string::npos);   // CSV kaçışı
+    CHECK(
+        c.find(
+            "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n") !=
+        std::string::npos);
+    CHECK(c.find("\"f(int, \"\"x\"\")\",1000,") != std::string::npos);  // CSV kaçışı
 
     std::string j = slurp(json);
     CHECK(j.find("\"mode\": \"scope\"") != std::string::npos);
@@ -48,6 +61,35 @@ int main() {
                                   lat::ProfileMeta{"test", "mock", 1.0, 10.0}, json2.c_str()));
     std::string j2 = slurp(json2);
     CHECK(j2.find("\"buckets\": [[0.00, 3], [10.00, 1]]") != std::string::npos);
+
+    CHECK(j2.find("\"total_ns\": 10.0,") != std::string::npos);
+    CHECK(j2.find("\"mean_ns\": 2.50,") != std::string::npos);
+    CHECK(lat::write_profile_csv(entries, lat::TickConverter(1.0), 10,
+                                 lat::ProfileMeta{"test", "mock", 1.0, 10.0}, csv.c_str()));
+    CHECK(slurp(csv).find("clamped,4,10.0,2.50,0.00,") != std::string::npos);
+
+    lat::Histogram<> wide;
+    wide.record(1);
+    wide.record(1001);
+    CHECK(lat::detail::fixed_total_ns(wide, lat::TickConverter(1.0), 1000) == 1.0);
+    CHECK(lat::detail::fixed_total_ns(wide, lat::TickConverter(1.0), 1001) == 0.0);
+
+    // A comma decimal separator must not change machine-readable files.
+    const std::string previous = std::setlocale(LC_NUMERIC, nullptr);
+    for (const char* locale : {"tr_TR.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"}) {
+        if (std::setlocale(LC_NUMERIC, locale)) break;
+    }
+    const lat::ProfileMeta meta{"test", "mock", 1.5, 10.0};
+    const lat::TickConverter conv(1.0);
+    CHECK(lat::write_profile_json(entries, conv, 0, meta, json.c_str()));
+    CHECK(slurp(json).find("\"99.9\": 20.00") != std::string::npos);
+    CHECK(lat::write_profile_csv(entries, conv, 0, meta, csv.c_str()));
+    CHECK(slurp(csv).find("clamped,4,35.0,8.75,2.00,") != std::string::npos);
+    lat::TimeSeries<> ts("test", conv, 1.25, 1);
+    ts.record(100, 5);
+    CHECK(lat::write_timeseries_json(ts, json.c_str()));
+    CHECK(slurp(json).find("\"slice_ms\": 1.250") != std::string::npos);
+    CHECK(std::setlocale(LC_NUMERIC, previous.c_str()) != nullptr);
 
     std::remove(csv.c_str());
     std::remove(json.c_str());

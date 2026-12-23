@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAT_TITLE · Lumina</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b101a;color:#e4ebf6;font:14px/1.5 system-ui,sans-serif}
+body:before{content:"";display:block;height:4px;background:linear-gradient(115deg,#276aff 0 35%,#9caec6 35% 36%,#cb364d 36% 52%,#1b2b46 52%)}
+main{max-width:1520px;margin:auto;padding:32px clamp(12px,4vw,64px) 80px}
+h1,h2,p{margin:0}h1{font-weight:620;font-size:clamp(24px,3vw,38px);letter-spacing:-.04em}
+h2{font-size:18px;font-weight:600;letter-spacing:-.02em;margin-bottom:10px}
+header,nav,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}
+small{font-size:11px;font-weight:bold;letter-spacing:.14em;text-transform:uppercase;color:#94baff}
+p,label,summary{color:#a6b8cf}section{border-top:1px solid #2e3c50;padding:20px 0;margin-top:12px}
+input,select,button{font:inherit;border:1px solid #344662;border-radius:6px;background:#16243a;color:inherit;padding:7px 12px;max-width:100%}
+button,select,summary{cursor:pointer}button:hover,button:focus,select:focus,input:focus{outline:2px solid #7ab4ff}
+nav{margin:20px 0}input{min-width:200px;flex:1}strong{font-size:23px;display:block;font-weight:540;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:22px 0}
+.card{background:#121e30;padding:15px;border-left:3px solid #397ef9;border-radius:4px}
+.warn{color:#ff929f}.warn.card{border-color:#d84257}.scroll{max-height:425px;overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:8px 12px;border-bottom:1px solid #202d43}th{position:sticky;top:0;background:#182439;color:#b9c8dd;font-size:12px;z-index:1}
+td:first-child,th:first-child{text-align:left}td:first-child{font-family:ui-monospace,monospace;white-space:normal;overflow-wrap:anywhere;min-width:180px}
+tr:hover,details[open]{background:#142136}summary{padding:8px}details{border-bottom:1px solid #253249}
+canvas{width:100%;cursor:crosshair;display:block}.plot{position:relative;overflow:auto;margin:12px 0;background:#101927}
+.frame{position:absolute;height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid #0b101a;border-radius:3px;font-size:12px;color:white;text-align:left;padding:2px 4px}
+.frame:hover{z-index:2}#hint{min-height:26px;color:#c4d9f4;overflow-wrap:anywhere}a{color:#96bcff}
+</style>
+<main><header><div><small>Lumina &nbsp; / &nbsp; Performance</small><h1>LAT_TITLE</h1></div><p id="status"></p></header>
+<nav id="controls"></nav><div id="body"></div></main>
+<script type="application/json" id="payload">LAT_DATA</script>
+<script>
+"use strict";
+// SOURCE_VIEW
+const doc=JSON.parse(document.getElementById("payload").textContent);
+const get=id=>document.getElementById(id), body=get("body"), nav=get("controls");
+function el(parent,tag,text,cls){
+  const item=document.createElement(tag);
+  if(text!==undefined)item.textContent=text;
+  if(cls)item.className=cls;
+  parent.append(item);return item;
+}
+function section(title,note){
+  let s=el(body,"section");el(s,"h2",title);if(note)el(s,"p",note);return s;
+}
+function button(p,label,fn){const b=el(p,"button",label);b.onclick=fn;return b}
+function select(label,items){
+  const s=el(nav,"select"); s.setAttribute("aria-label",label);
+  for(const [key,name] of items)el(s,"option",name).value=key;
+  return s;
+}
+const ns=n=>n>=1e9?(n/1e9).toFixed(3)+" s":n>=1e6?(n/1e6).toFixed(2)+" ms":n>=1e3?(n/1e3).toFixed(2)+" µs":Number(n.toFixed(2))+" ns";
+const count=n=>n.toLocaleString("en-US");
+function card(grid,title,n,warn=false){
+  const c=el(grid,"div",undefined,warn?"card warn":"card");el(c,"small",title);el(c,"strong",n);
+}
+function table(parent,headers,rows){
+  const table=el(el(parent,"div",undefined,"scroll"),"table"), h=el(table,"tr");
+  headers.forEach(name=>el(h,"th",name));
+  for(const row of rows){const tr=el(table,"tr");row.forEach(val=>{const td=el(tr,"td");if(typeof val==="function")val(td);else td.textContent=val})}
+  if(!rows.length)el(parent,"p","No matching data");
+}
+const search=el(nav,"input");search.type="search";search.placeholder="Find a function…";
+const matches=name=>name.toLowerCase().includes(search.value.toLowerCase());
+function graph(root,host,relative){
+  const diff=!!doc.diff, controls=el(host,"div",undefined,"row"),hint=el(host,"p"),plot=el(host,"div",undefined,"plot");
+  hint.id="hint";
+  function weight(n){return diff?(relative?n.before/root.before+n.after/root.after:n.before+n.after):n.total}
+  function draw(focus){
+    controls.replaceChildren();plot.replaceChildren();
+    button(controls,"Reset zoom",()=>draw(root));el(controls,"p",focus.name+" · select a frame to zoom");
+    let levels=0;
+    function frame(n,left,width,level){
+      if(width*plot.clientWidth<1&&level>0)return;
+      levels=Math.max(levels,level+1);
+      const b=button(plot,width*plot.clientWidth>28?n.name:"",()=>draw(n));
+      b.className="frame";
+      let color=["#2859ac","#394f73","#1466af","#823049"][level%4],label=n.name;
+      if(diff){
+        const a=relative?n.before/root.before:n.before, z=relative?n.after/root.after:n.after;
+        const delta=(z-a)/Math.max(a,z,1e-20);
+        const change=relative?((z-a)*100).toFixed(2)+" pp":ns(Math.abs(z-a));
+        color=Math.abs(delta)<0.005?"#4c607a":delta>0?"#ba334c":"#205fce";
+        label+=" · "+ns(n.before)+" → "+ns(n.after)+" · "+(z>a?"+":z<a&&!relative?"−":"")+change;
+      }else label+=" · "+ns(n.total)+" · "+(100*n.total/root.total).toFixed(2)+"%";
+      Object.assign(b.style,{left:(100*left)+"%",width:(100*width)+"%",top:level*28+"px",background:color,
+        opacity:matches(n.name)?1:.3,padding:width*plot.clientWidth<28?"0":"2px 4px"});
+      b.title=label;b.setAttribute("aria-label",label);b.onmouseenter=b.onfocus=()=>hint.textContent=label;
+      let x=left;
+      for(const child of n.children){
+        const w=width*weight(child)/weight(n);
+        if(w>0)frame(child,x,w,level+1);
+        x+=w;
+      }
+    }
+    if(weight(focus)>0)frame(focus,0,1,0);else el(plot,"p","No timed events");
+    if(levels)plot.style.height=levels*28+"px";
+  }
+  draw(root);
+}
+function differential(){
+  const mode=select("Comparison",[[1,"Normalized share"],[0,"Absolute time"]]);
+  function render(){
+    body.replaceChildren();const grid=el(body,"div",undefined,"grid");
+    card(grid,doc.files[0],ns(doc.diff.before));card(grid,doc.files[1],ns(doc.diff.after));
+    const s=section("Stack comparison","Red indicates an increase, blue a decrease and gray little change. Width combines both runs. Normalized deltas use percentage points.");
+    graph(doc.diff,s,mode.value==="1");
+  }
+  mode.onchange=search.oninput=render;render();
+}
+function session(){
+  const threads=new Map(),slots=new Map(),cpuSet=new Set(),events=[],all=[];
+  for(const t of doc.threads){
+    t.label=t.name||"Thread "+t.id; threads.set(t.id,t);
+    for(const e of t.entries){e.thread=t.label; e.tid=t.id;slots.set(t.id+":"+e.id,e);all.push(e)}
+  }
+  doc.events.forEach(([tid,id,start,dur,depth,cpu,end,value],i)=>{
+    const e={tid,slot:slots.get(tid+":"+id),start,dur,depth,cpu,end,value,own:doc.own[i],parent:events[doc.parents[i]],children:[]};
+    if(e.parent)e.parent.children.push(e);cpuSet.add(cpu);events.push(e);
+  });
+  const thread=select("Thread",[["","All threads"],...doc.threads.map(t=>[t.id,t.label])]);
+  const cpu=select("Entry CPU",[["","All CPUs"],...Array.from(cpuSet).sort((a,b)=>a-b).map(c=>[c,c<0?"CPU unavailable":"CPU "+c])]);
+  const direction=select("Stack direction",[["down","Flame graph"],["up","Reverse call tree"]]);
+  let focus=null;
+  const threadOK=e=>thread.value===""||String(e.tid)===thread.value;
+  const cpuOK=e=>cpu.value===""||String(e.cpu)===cpu.value;
+  const cpuLabel=n=>n<0?"—":n;
+  const where=e=>threads.get(e.tid).label+" · CPU "+cpuLabel(e.cpu);
+  function timeline(active){
+    const s=section("Timeline","Click a span to inspect its time range. Dimmed spans provide context.");
+    if(!active.length)return el(s,"p","No events");
+    if(focus)button(s,"Full range",()=>{focus=null;render()});
+    const hint=el(s,"p","Hover for duration and CPU"),scroll=el(s,"div",undefined,"scroll");
+    let lo=Infinity,hi=0;
+    const lanes=new Map();
+    for(const e of active){
+      lo=Math.min(lo,e.start);hi=Math.max(hi,e.start+e.dur);
+      if(!lanes.has(e.tid))lanes.set(e.tid,[]);
+      lanes.get(e.tid).push(e);
+    }
+    if(focus){lo=focus.start;hi=lo+focus.dur}
+    el(s,"p",ns(lo)+" — "+ns(hi));
+    for(const [tid,list] of lanes){
+      el(scroll,"small",threads.get(tid).label);
+      const canvas=el(scroll,"canvas"),w=Math.max(1,canvas.clientWidth),height=24*(1+list.reduce((m,e)=>Math.max(m,e.depth),0));
+      const ratio=window.devicePixelRatio||1;
+      canvas.width=w*ratio;canvas.height=height*ratio;canvas.style.height=height+"px";
+      const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);ctx.font="12px system-ui";
+      const boxes=[];
+      for(const e of list){
+        if(e.start>hi||e.start+e.dur<lo)continue;
+        const x=Math.max(0,(e.start-lo)*w/Math.max(1,hi-lo)),y=e.depth*24;
+        const width=Math.max(1,Math.min(w,(e.start+e.dur-lo)*w/Math.max(1,hi-lo))-x-1);
+        ctx.globalAlpha=matches(e.slot.name)?1:.22;
+        ctx.fillStyle=e.slot.kind!=="period"&&e.slot.budget_ns&&e.dur>e.slot.budget_ns?"#c2324c":["#215eb5","#415a80","#23738a"][e.depth%3];
+        ctx.fillRect(x,y,width,22);
+        if(width>42){ctx.fillStyle="white";ctx.fillText(e.slot.name.slice(0,Math.floor((width-8)/7)),x+4,y+15,width-8)}
+        boxes.push({x,y,width,e});
+      }
+      function hit(ev){return boxes.find(b=>ev.offsetY>=b.y&&ev.offsetY<b.y+23&&ev.offsetX>=b.x&&ev.offsetX<=b.x+b.width)}
+      canvas.onmousemove=ev=>{const b=hit(ev);if(b)hint.textContent=b.e.slot.name+" · "+ns(b.e.dur)+" · "+where(b.e)};
+      canvas.onclick=ev=>{const b=hit(ev);if(b){focus=b.e;render()}};
+    }
+  }
+  function overlapView(active,openSource){
+    // A concurrent span is evidence of overlap, not proof of which thread owned a mutex.
+    let wait=null;
+    for(const e of active)if(e.slot.kind==="lock" && e.value && (!wait||wait.dur<e.dur))wait=e;
+    if(!wait||!wait.dur)return;
+    let caller=wait.parent;
+    while(caller&&!caller.slot.source_ref)caller=caller.parent;
+    if(!caller)return;
+    let best=null,shared=0;
+    const overlap=e=>Math.max(0,Math.min(e.start+e.dur,wait.start+wait.dur)-Math.max(e.start,wait.start));
+    for(const e of active){
+      if(e.tid===wait.tid||!e.slot.source_ref)continue;
+      const own=overlap(e)-e.children.reduce((n,c)=>n+overlap(c),0);
+      if(own>shared){best=e;shared=own}
+    }
+    if(!best)return;
+    const s=section("Concurrent calls during lock contention",wait.slot.name+" · "+
+      ns(overlap(best))+" overlap with another thread. Overlap alone cannot identify the lock owner.");
+    const first=Math.min(wait.start,best.start);
+    const range=Math.max(wait.start+wait.dur,best.start+best.dur)-first;
+    for(const [e,frame,color] of [[best,best,"#3076dd"],[wait,caller,"#c33b55"]]){
+      const row=el(s,"div",undefined,"row");
+      row.style.marginTop="10px";
+      const link=button(row,threads.get(e.tid).label+" · "+e.slot.name,()=>openSource(frame.slot));
+      link.style.cssText="width: min(310px,100%);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left";
+      link.title="View source of "+frame.slot.name;
+      const track=el(row,"div");
+      track.style.cssText="flex:1;min-width:90px;background:#182439";
+      const span=el(track,"div");
+      Object.assign(span.style,{height:"18px",background:color,marginLeft:100*(e.start-first)/range+"%",width:100*e.dur/range+"%"});
+      el(row,"span",ns(e.dur));
+    }
+  }
+  function render(){
+    body.replaceChildren();
+    const active=events.filter(e=>threadOK(e)&&cpuOK(e)),filtered=active.filter(e=>matches(e.slot.name));
+    const entries=all.filter(e=>threadOK(e)&&matches(e.name)).sort((a,b)=>b.total_ns-a.total_ns);
+    const grid=el(body,"div",undefined,"grid");
+    const sum=key=>doc.threads.reduce((n,t)=>n+t[key],0);
+    const lost=sum("dropped")+sum("incomplete")+sum("overflow")+doc.rejected;
+    card(grid,"Captured events",count(events.length));card(grid,"Trace storage",count(doc.storage_bytes)+" B");
+    card(grid,"CPU changes",count(sum("migrations")));card(grid,"Recording issues",count(lost),lost>0);
+    const q=el(body,"p","Clock "+doc.clock+"  ·  tick "+ns(doc.resolution_ns)+"  ·  minimum read pair "+ns(doc.overhead_ns));
+    if(lost)el(body,"p","Partial capture · "+sum("dropped")+" dropped · "+sum("overflow")+" stack overflows · "+sum("incomplete")+" unfinished · "+doc.rejected+" registration rejections. Rankings and stacks cover retained events only.","warn");
+    const near=entries.filter(e=>e.p50_ns<=2*Math.max(doc.resolution_ns,doc.overhead_ns)).length;
+    const few=entries.filter(e=>e.calls<10000).length;
+    if(few||near)el(body,"p","Quality · "+few+" series below 10,000 calls for p99.99 · "+near+" medians close to clock precision or cost.");
+    timeline(active);
+    const openSource = doc.sources && typeof sourceView === "function"
+      ? sourceView(body, [{entries:all.filter(threadOK),sources:doc.sources,line_samples:doc.line_samples}], ns, focus?.slot)
+      : null;
+    if(openSource)overlapView(active,openSource);
+    const sourceLink = (e,label) => openSource && e.source_ref
+      ? td => button(td,label,()=>openSource(e)) : label;
+    const worst=section("10 longest captured calls","Expand a call to see the nested work. Child times are already included in their parent.");
+    for(const e of filtered.filter(e=>["scope","function","lock","allocation"].includes(e.slot.kind)).sort((a,b)=>b.dur-a.dur).slice(0,10)){
+      const d=el(worst,"details");
+      el(d,"summary",ns(e.dur)+"   ·   "+e.slot.name+"   /   "+where(e)+"   /   "+ns(e.start));
+      d.ontoggle=()=>{
+        if(!d.open||d.children.length>1)return;
+        const rows=[];
+        function visit(n,level){
+          rows.push([sourceLink(n.slot,"↳ ".repeat(level)+n.slot.name),ns(n.dur),ns(n.own),ns(n.start-e.start)]);
+          for(const x of n.children)visit(x,level+1);
+        }
+        visit(e,0);table(d,["Call","Inclusive","Self","Offset"],rows);
+        button(d,"Inspect timeline",()=>{focus=e;render();body.scrollIntoView()});
+      };
+    }
+    const root={name:"Captured time",total:0,children:new Map()},edges=new Map(),hot=new Map();
+    function add(map,path,ns){
+      const k=JSON.stringify(path);if(!map.has(k))map.set(k,{path,ns:0,n:0});
+      let v=map.get(k);v.n++;v.ns+=ns;
+    }
+    for(const e of filtered){
+      const path=[];
+      for(let n=e;n;n=n.parent)path.push(n.slot.name);
+      if(direction.value==="down")path.reverse();
+      let node=root;
+      node.total+=e.own;
+      for(const name of path){
+        if(!node.children.has(name))node.children.set(name,{name,total:0,children:new Map()});
+        node=node.children.get(name);node.total+=e.own;
+      }
+      if(e.parent)add(edges,[e.parent.slot.name,e.slot.name],e.dur);
+      add(hot,[e.slot.name,threads.get(e.tid).label,cpuLabel(e.cpu)],e.own);
+    }
+    function tree(n){n.children=Array.from(n.children.values()).sort((a,b)=>b.total-a.total);n.children.forEach(tree)}
+    tree(root);
+    graph(root,section(direction.value==="down"?"Flame graph":"Reverse call tree","Width represents captured self time accumulated along each stack."),false);
+    const rows=map=>Array.from(map.values()).sort((a,b)=>b.ns-a.ns).map(v=>[...v.path,count(v.n),ns(v.ns)]);
+    table(section("Thread and CPU hotspots","Attributed to the entry CPU. A migration is detected when the exit CPU differs."),
+      ["Function","Thread","CPU","Calls","Self"],rows(hot));
+    table(section("Call graph","Edges between visible callers and callees."),["Caller","Callee","Calls","Inclusive"],rows(edges));
+    const totals=section("Session totals","All recorded aggregates for the selected threads and names, including calls beyond the timeline limit. CPU filtering applies to captured events above.");
+    const timed=entries.filter(e=>e.kind!=="period"&&e.kind!=="counter");
+    const counters=entries.filter(e=>e.kind==="counter");
+    if(counters.length)table(section("Hardware counters","Raw counts over recorded windows."),["Counter","Thread","Windows","Count"],counters.map(e=>[e.name,e.thread,count(e.calls),count(e.value)]));
+    table(totals,["Function","Thread","Kind","Calls","Total","p50","p99","Max","Budget","Late"],timed.map(e=>
+      [sourceLink(e,e.name),e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
+    const periods=entries.filter(e=>e.kind==="period");
+    if(periods.length)table(section("Periodic jitter","Late counts intervals longer than the target. Jitter is the absolute deviation."),
+      ["Loop","Thread","Target","Min","Mean","Max","Mean jitter","p99 jitter","Max jitter","Late"],
+      periods.map(e=>[e.name,e.thread,ns(e.budget_ns),ns(e.interval_min_ns),ns(e.value/e.calls),ns(e.interval_max_ns),ns(e.total_ns/e.calls),ns(e.p99_ns),ns(e.max_ns),count(e.violations)]));
+    const mem=entries.filter(e=>["allocation","release"].includes(e.kind)),locks=entries.filter(e=>e.kind==="lock");
+    if(mem.length)table(section("Tracked memory"),["Allocator","Thread","Operation","Calls","Bytes"],mem.map(e=>[e.name,e.thread,e.kind,count(e.calls),count(e.value)]));
+    if(locks.length)table(section("Lock contention"),["Lock","Thread","Attempts","Failed first try","p99 wait","Max wait"],locks.map(e=>[e.name,e.thread,count(e.calls),count(e.value),ns(e.p99_ns),ns(e.max_ns)]));
+  }
+  if(doc.sources && Object.keys(doc.sources).length)
+    button(nav,"Source",()=>{
+      if(!get("source")){thread.value="";render()}
+      get("source")?.scrollIntoView();
+    });
+  thread.onchange=cpu.onchange=()=>{focus=null;render()};
+  direction.onchange=search.oninput=render;
+  render();
+  if(typeof location!=="undefined" && location.hash==="#source")get("source")?.scrollIntoView();
+}
+if(doc.diff)differential();else session();
+if(LAT_LIVE){
+  get("status").textContent="Live · checking for snapshots";
+  setInterval(async()=>{
+    try{
+      const response=await fetch("/revision",{cache:"no-store"});
+      if(response.ok&&await response.text()!=="LAT_REVISION")location.reload();
+    }catch(err){get("status").textContent="Waiting for connection"}
+  },3000);
+}
+</script></html>

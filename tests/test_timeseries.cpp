@@ -2,11 +2,18 @@
 #include <lat/lat.hpp>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 static std::string slurp(const std::string& path) {
     std::ifstream in(path);
@@ -53,6 +60,12 @@ int main() {
     CHECK(j.find("\"dropped\": 1") != std::string::npos);
     CHECK(j.find("\"t_ms\": 2.000") != std::string::npos);
     std::remove(json.c_str());
+
+    lat::TimeSeries<> invalid("invalid", conv, std::numeric_limits<double>::infinity(), 1);
+    CHECK(invalid.slice_ms() == 50.0);
+    invalid.start(0);
+    invalid.record(std::numeric_limits<lat::ticks_t>::max(), 10);
+    CHECK(invalid.dropped() == 1 && invalid.total_calls() == 0);
 
     ts.reset();
     CHECK(ts.slice_count() == 0 && ts.total_calls() == 0 && ts.dropped() == 0);

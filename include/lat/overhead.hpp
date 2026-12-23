@@ -23,14 +23,12 @@
 namespace lat {
 
 struct Overhead {
-    ticks_t min = 0;   // çıkarılan değer
-    ticks_t p50 = 0;   // bilgi amaçlı
-    ticks_t p99 = 0;   // bilgi amaçlı: vergi de kuyruk yapabilir
+    ticks_t min = 0;  // çıkarılan değer
+    ticks_t p50 = 0;  // bilgi amaçlı
+    ticks_t p99 = 0;  // bilgi amaçlı: vergi de kuyruk yapabilir
 
     // Ölçülen süreden vergiyi çıkar. Negatif olamaz (unsigned taşmasına dikkat!).
-    ticks_t correct(ticks_t measured) const noexcept {
-        return measured > min ? measured - min : 0;
-    }
+    ticks_t correct(ticks_t measured) const noexcept { return measured > min ? measured - min : 0; }
 };
 
 // warmup: önce bir süre "boşa" ölçüm yap. Neden?
@@ -41,7 +39,8 @@ inline Overhead measure_overhead(int iterations = 1000000, int warmup = 100000) 
     for (int i = 0; i < warmup; ++i) {
         ticks_t a = Clock::start();
         ticks_t b = Clock::stop();
-        (void)a; (void)b;
+        (void)a;
+        (void)b;
     }
     auto h = std::make_unique<Histogram<>>();
     for (int i = 0; i < iterations; ++i) {

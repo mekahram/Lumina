@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """tools/plot_profile.py ve tools/html_report.py için bağımlılıksız doğrulama testleri."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,13 +61,107 @@ def sample_json(scale: float = 1.0, name_suffix: str = "") -> dict:
     }
 
 
+def test_flame_filters():
+    """Exercise the embedded JS when Node is available, without browser packages."""
+    node = shutil.which("node")
+    if not node:
+        return
+    tree = flamegraph.build_tree([
+        (["main", "std::wrapper", "parse", "parse"], 4000),
+        (["main", "std::wrapper", "parse"], 1000),
+        (["main", "std::wrapper"], 500),
+        (["main", "render"], 3000),
+        (["other", "parse"], 1500),
+    ])
+    script = "const ROOT = " + json.dumps(tree) + ";\n" + flamegraph._VIEW_JS + r"""
+const assert = require("assert").strict;
+const match = name => name === "parse";
+const view = buildView(ROOT, match, false, makeHidden({standard:true}));
+assert.equal(view.root.total, 10000);
+assert.equal(view.matched, 6500);
+const rows = rankFrames(view.root, 0);
+const parse = rows.find(r => r.name === "parse");
+assert.equal(parse.total, 6500);
+assert.equal(parse.self, 6500);
+assert.equal(parse.largest.total, 5000);
+assert.equal(parse.largest.start, 3000);
+assert(!rows.some(r => r.name === "std::wrapper"));
+const filtered = buildView(ROOT, match, true, makeHidden({}));
+assert.equal(filtered.root.total, 6500);
+assert.equal(rankFrames(filtered.root, 2000).find(r => r.name === "parse").total, 5000);
+assert.equal(buildView(ROOT, () => false, true, makeHidden({})).root.total, 0);
+assert.equal(ROOT.total, 10000);
+
+// Namespace checks must not match return types, template arguments or parameters.
+const app = makeHidden({application:true, vendors:"boost, Eigen, fmt"});
+assert(app("void std::__1::sort<int>(int*)"));
+assert(app("fmt::v11::format()"));
+assert(app("?? +0x1111"));
+assert(!app("std::string engine::format<fmt::tag>(std::vector<int> const&)"));
+assert(!app("main"));
+const owned = makeHidden({application:true, apps:"engine, trading::book"});
+assert(!owned("engine::run()"));
+assert(!owned("void trading::book::open<int>()"));
+assert(owned("engine_extra::run(engine::Order)"));
+assert(owned("main"));
+const vendor = makeHidden({third:true, vendors:"boost, Eigen, custom::lib"});
+assert(vendor("Eigen::Matrix<double, 3, 3>::sum()"));
+assert(vendor("custom::lib::send()"));
+assert(!vendor("custom::library::send()"));
+assert(!vendor("engine::run(boost::thread)"));
+assert(makeHidden({hidden:["legacy"]})("legacy::run()"));
+const special = makeHidden({ctors:true, lambdas:true});
+assert(special("engine::Book<int>::Book()"));
+assert(special("engine::Book<int>::~Book()"));
+assert(special("engine::run()::$_0::operator()() const"));
+assert(special("engine::run()::{lambda(int)#1}::operator()(int) const"));
+assert(!special("engine::Book<int>::read(std::function<void (int)>)"));
+assert(!special("engine::submit<engine::run()::$_0>()"));
+assert.equal(shortenTemplates("Book<std::vector<std::pair<int, double>>>::get<3>()"),
+             "Book<…>::get<…>()");
+assert.equal(shortenTemplates("Book<int>::operator<(Book<int> const&)"),
+             "Book<…>::operator<(Book<…> const&)");
+assert.equal(shortenTemplates("operator<<(int)"), "operator<<(int)");
+assert.equal(shortenTemplates("func<partial"), "func<partial");
+
+// Short labels must not merge specializations or change the saved profile.
+const sample = {name:"all",total:9,self:0,children:[
+  {name:"engine::read<int>()",total:4,self:4,children:[]},
+  {name:"engine::read<long>()",total:5,self:5,children:[]}
+]};
+const visible = buildView(sample, name => name.includes("long"), false, owned);
+assert.deepEqual(rankFrames(visible.root, 0).filter(r => r.name.startsWith("engine::"))
+                 .map(r => r.self), [4, 5]);
+assert.equal(visible.matched, 5);
+assert.equal(symbolInfo(sample.children[0].name).short, symbolInfo(sample.children[1].name).short);
+keepHotPath(visible.root);
+assert.equal(visible.root.children.length, 1);
+assert.equal(visible.root.children[0].source.name, "engine::read<long>()");
+assert.equal(visible.root.children[0].start, 0);
+assert.equal(visible.root.children[0].total, 5);
+assert.equal(sample.children.length, 2);
+keepHotPath(view.root);
+assert.deepEqual(rankFrames(view.root, 0).map(r => r.name), ["main", "parse"]);
+assert.equal(view.root.total, ROOT.total);
+assert.equal(view.root.children[0].children[0].total, 5000);
+"""
+    subprocess.run([node, "-"], input=script, text=True, check=True)
+
+
 def main():
+    test_flame_filters()
     # 1) percentile_curve: boş / sıfır koruması ve monoton x
+    assert plot_profile.percentile_curve([[100, 1], [110, 0]])[1] == [100]
+    assert plot_profile._short("same_prefix_" * 5 + "tail").endswith("tail")
     assert plot_profile.percentile_curve([]) == ([], [])
     assert plot_profile.percentile_curve([[0.0, 0]]) == ([], [])
     xs, ys = plot_profile.percentile_curve([[100.0, 90], [200.0, 9], [500.0, 1]])
     assert len(xs) == 3 and xs[0] < xs[1] < xs[2]
     assert ys == [100.0, 200.0, 500.0]
+
+    boundary = [[10, 999], [100, 1]]
+    assert plot_profile.bucket_percentile(boundary, 99.9) == 10
+    assert plot_profile.bucket_percentile(boundary, 99.9001) == 100
 
     # 2) bucket_percentile ve rebin_histogram
     b = [[100.0, 50], [200.0, 40], [300.0, 9], [1000.0, 1]]
@@ -96,8 +192,10 @@ def main():
             text=True,
             check=True,
         )
-        assert "yazildi (HTML)" in res.stdout
+        assert "Wrote (HTML)" in res.stdout
         html = out_html.read_text(encoding="utf-8")
+        assert '<html lang="en">' in html and "Latency by percentile" in html
+        assert 'id="search"' in html and "Top 6 by total time" in html
         assert "<!DOCTYPE html>" in html
         assert "evil<\\/script><tag>" in html
         assert "evil</script>" not in html
@@ -136,7 +234,9 @@ def main():
             capture_output=True, text=True, check=True,
         )
         assert "TimeSeries HTML" in res_ts.stdout
-        assert "svgHeat" in out_ts_html.read_text(encoding="utf-8")
+        ts_html = out_ts_html.read_text(encoding="utf-8")
+        assert "svgHeat" in ts_html and "Latency over time" in ts_html
+        assert '<html lang="en">' in ts_html
 
         # 6) Flame Graph (.folded) -> ağaç + SVG + etkileşimli HTML CLI testi
         p_fg = Path(td) / "stacks.folded"
@@ -158,9 +258,27 @@ def main():
             [sys.executable, str(ROOT / "tools" / "plot_profile.py"), str(p_fg), "-o", str(out_fg_svg)],
             capture_output=True, text=True, check=True,
         )
-        assert "on_message" in out_fg_html.read_text(encoding="utf-8")
+        fg_html = out_fg_html.read_text(encoding="utf-8")
+        assert "on_message" in fg_html and "Reset zoom" in fg_html
+        for control in ("Application Only", "Hide Standard Library", "Hide Third Party",
+                        "Hide Constructors &amp; Destructors", "Collapse Templates",
+                        "Hide Lambda Functions", "Show Hot Path Only", "Customize namespaces"):
+            assert control in fg_html
+        if shutil.which("node"):
+            script = fg_html.split("<script>", 1)[1].split("</script>", 1)[0]
+            subprocess.run(["node", "--check"], input=script, text=True, check=True)
         svg_txt = out_fg_svg.read_text(encoding="utf-8")
         assert "<svg" in svg_txt and "parse" in svg_txt
+        assert "62.50%" in svg_txt and "total:" in svg_txt
+        assert flamegraph._flame_color("parse") in svg_txt
+
+        # Tiny branches should not reserve blank rows above visible frames.
+        sparse = flamegraph.build_tree([(["work"], 100000), (["a", "b", "c", "d"], 1)])
+        single = flamegraph.build_tree([(["work"], 100000)])
+        sparse_svg = ET.fromstring(flamegraph.build_svg(sparse))
+        assert sparse_svg.get("height") == ET.fromstring(flamegraph.build_svg(single)).get("height")
+        assert sparse_svg.find(".//{*}title") is not None
+        assert sparse["total"] == 100001
 
     print("OK: plot_profile, html_report ve flamegraph testleri gecti")
 

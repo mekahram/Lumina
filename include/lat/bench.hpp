@@ -46,11 +46,11 @@ namespace lat {
 struct BenchOptions {
     long iterations = 1000000;        // ölçülen çağrı sayısı
     long warmup_iterations = 100000;  // kaydedilmeyen ısınma çağrıları
-    int pin_cpu = -1;                 // >= 0 ise bu çekirdeğe sabitle (Linux)
+    int pin_cpu = -1;                 // -1: LAT_PIN_CPU, >= 0: logical CPU before calibration
     bool discard_migrated = true;     // çekirdek değiştiren örnekleri at
     long batch = 1;                   // örnek başına çağrı; 1 = tek tek (latency), 0 = otomatik
     long batch_target_ticks = 100;    // otomatik batch: örnek >= 100 tick (~%1 saat hatası)
-    long max_batch = 1 << 16;
+    long max_batch = 1 << 16;         // otomatik modda en az 1
 };
 
 // Histogramlar tam sayı tutuyor; batch'e bölünce kesir kaybolmasın diye
@@ -67,16 +67,14 @@ struct BenchResult {
 
 class Bench {
 public:
-    explicit Bench(BenchOptions opt = {}) : opt_(opt), conv_(calibrate()) {
-        if (opt_.pin_cpu >= 0) {
-            pinned_ = pin_to_cpu(opt_.pin_cpu);
-            if (!pinned_)
-                std::fprintf(stderr, "lat: cekirdek %d'e sabitlenemedi (bu platformda desteklenmiyor olabilir)\n",
-                             opt_.pin_cpu);
-        }
-        prefer_performance_cores();  // macOS'ta P çekirdeği ipucu; diğerlerinde no-op
-        ov_ = measure_overhead();    // sabitlemeden SONRA ölç: aynı çekirdekte
+    explicit Bench(BenchOptions opt = {}) : opt_(opt) {
+        pinned_cpu_ = prepare_measurement_thread(opt_.pin_cpu);
+        prefer_performance_cores();
+        conv_ = calibrate();
+        ov_ = measure_overhead();
     }
+
+    int pinned_cpu() const noexcept { return pinned_cpu_; }
 
     BenchOptions& options() noexcept { return opt_; }
     const TickConverter& converter() const noexcept { return conv_; }
@@ -84,25 +82,26 @@ public:
 
     // Otomatik batch: B'yi ikiye katlayarak, B çağrı en az hedef tick sürene
     // kadar büyüt. (5 denemenin en küçüğü: bir kesinti yanıltmasın.)
-    template <class F>
-    long choose_batch(F& fn) const {
+    template <class F> long choose_batch(F& fn) const {
         if (opt_.batch > 0) return opt_.batch;
+        if (opt_.max_batch <= 1 || opt_.batch_target_ticks <= 0) return 1;
         for (long b = 1; b < opt_.max_batch; b *= 2) {
             ticks_t best = ~ticks_t{0};
             for (int trial = 0; trial < 5; ++trial) {
                 ticks_t t0 = Clock::start();
-                for (long k = 0; k < b; ++k) fn();
+                for (long k = 0; k < b; ++k)
+                    fn();
                 ticks_t t1 = Clock::stop();
                 ticks_t d = ov_.correct(t1 - t0);
                 if (d < best) best = d;
             }
             if (best >= static_cast<ticks_t>(opt_.batch_target_ticks)) return b;
+            if (b > opt_.max_batch / 2) break;  // doubling must fit in long
         }
         return opt_.max_batch;
     }
 
-    template <class F>
-    const BenchResult& run(std::string name, F&& fn) {
+    template <class F> const BenchResult& run(std::string name, F&& fn) {
         for (long i = 0; i < opt_.warmup_iterations; ++i) {
             fn();
             clobber_memory();
@@ -111,7 +110,7 @@ public:
         const long batch = choose_batch(fn);
         BenchResult r{std::move(name), std::make_unique<Histogram<>>(), 0, batch,
                       TickConverter(conv_.ticks_per_ns() * static_cast<double>(kSubTicks))};
-        Histogram<>& h = *r.hist;   // ölçümden ÖNCE ayrıldı
+        Histogram<>& h = *r.hist;  // ölçümden ÖNCE ayrıldı
 
         // iterations = toplam çağrı bütçesi; örnek sayısı = iterations / batch
         // (yine de en az 1000 örnek alalım ki yüzdelikler anlamlı olsun).
@@ -121,7 +120,8 @@ public:
         for (long i = 0; i < samples; ++i) {
             int cpu0 = current_cpu();
             ticks_t t0 = Clock::start();
-            for (long k = 0; k < batch; ++k) fn();
+            for (long k = 0; k < batch; ++k)
+                fn();
 #if defined(LAT_CLOCK_X86) && defined(__linux__)
             // rdtscp hem zamanı hem çekirdek kimliğini tek komutta verir.
             unsigned aux1 = 0;
@@ -143,12 +143,14 @@ public:
     }
 
     void report(std::FILE* out = stdout) {
+        const auto affinity = pinned_cpu_ >= 0 ? "pinned to CPU " + std::to_string(pinned_cpu_)
+                                               : "no pin applied by Bench";
         std::fprintf(out, "\n== lat bench | saat: %s, %.3f GHz | vergi %.1f ns dusuldu | %s ==\n",
-                     Clock::name, conv_.ghz(), conv_.to_ns(ov_.min),
-                     pinned_ ? "sabitlendi" : "sabitlenmedi");
+                     Clock::name, conv_.ghz(), conv_.to_ns(ov_.min), affinity.c_str());
         print_header(out);
         for (auto& r : results_) {
-            std::string label = r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
+            std::string label =
+                r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
             print_row(label.c_str(), summarize(*r.hist, r.conv), out);
             if (r.migrated)
                 std::fprintf(out, "%-26s ^ %ld ornek cekirdek degistirdi%s\n", "", r.migrated,
@@ -160,20 +162,22 @@ public:
         std::vector<ProfileEntry> entries;
         for (auto& r : results_) {
             auto copy = std::make_unique<Histogram<>>(*r.hist);
-            std::string label = r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
+            std::string label =
+                r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
             entries.push_back({label, std::move(copy)});
         }
-        write_profile_from_env(entries, results_.front().conv, 0,
-                               ProfileMeta{"bench", Clock::name, conv_.ghz(), conv_.to_ns(ov_.min)});
+        write_profile_from_env(
+            entries, results_.front().conv, 0,
+            ProfileMeta{"bench", Clock::name, conv_.ghz(), conv_.to_ns(ov_.min)});
     }
 
     const std::vector<BenchResult>& results() const noexcept { return results_; }
 
 private:
     BenchOptions opt_;
-    TickConverter conv_;
+    TickConverter conv_{1.0};
     Overhead ov_;
-    bool pinned_ = false;
+    int pinned_cpu_ = -1;
     std::vector<BenchResult> results_;
 };
 

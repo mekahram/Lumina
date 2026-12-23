@@ -13,8 +13,7 @@ struct Summary {
 };
 
 // Histogram tick tutuyor; burada ns'ye çeviriyoruz.
-template <unsigned S>
-Summary summarize(const Histogram<S>& h, const TickConverter& conv) {
+template <unsigned S> Summary summarize(const Histogram<S>& h, const TickConverter& conv) {
     return Summary{h.count(),
                    conv.to_ns(h.min()),
                    conv.to_ns(h.mean()),
@@ -27,8 +26,8 @@ Summary summarize(const Histogram<S>& h, const TickConverter& conv) {
 }
 
 inline void print_header(std::FILE* out = stdout) {
-    std::fprintf(out, "%-26s %10s %9s %9s %9s %9s %9s %9s %9s %10s\n", "isim", "adet", "min",
-                 "ort", "p50", "p90", "p99", "p99.9", "p99.99", "max");
+    std::fprintf(out, "%-26s %10s %9s %9s %9s %9s %9s %9s %9s %10s\n", "isim", "adet", "min", "ort",
+                 "p50", "p90", "p99", "p99.9", "p99.99", "max");
 }
 
 inline void print_row(const char* name, const Summary& s, std::FILE* out = stdout) {

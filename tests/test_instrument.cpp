@@ -8,7 +8,13 @@
 #include <string>
 
 static int failures = 0;
-#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
 
 static std::string slurp(const std::string& path) {
     std::ifstream in(path);
@@ -22,7 +28,8 @@ static std::string slurp(const std::string& path) {
 LAT_NOINLINE int lat_test_leaf(int x) {
     std::uint64_t v = static_cast<std::uint64_t>(x) + 1ULL;
     lat::do_not_optimize(v);
-    for (int i = 0; i < 40; ++i) v = (v ^ (v >> 29)) * 6364136223846793005ULL;
+    for (int i = 0; i < 40; ++i)
+        v = (v ^ (v >> 29)) * 6364136223846793005ULL;
     lat::do_not_optimize(v);
     return static_cast<int>(v & 0xFFFFULL);
 }
@@ -35,8 +42,18 @@ LAT_NOINLINE int lat_test_parent(int x) {
 }
 
 int main() {
+#if defined(__linux__)
+    // The Mode B entry hook for main runs before the first statement here.
+    if (const char* pin = std::getenv("LAT_PIN_CPU"); pin && std::string(pin) == "current") {
+        cpu_set_t allowed;
+        CPU_ZERO(&allowed);
+        CHECK(pthread_getaffinity_np(pthread_self(), sizeof(allowed), &allowed) == 0);
+        CHECK(CPU_COUNT(&allowed) == 1);
+    }
+#endif
     int acc = 0;
-    for (int i = 0; i < 500; ++i) acc += lat_test_parent(i);
+    for (int i = 0; i < 500; ++i)
+        acc += lat_test_parent(i);
     lat::do_not_optimize(acc);
 
     const std::string json = "lat_test_instr.json";
@@ -45,32 +62,37 @@ int main() {
     setenv("LAT_FLAMEGRAPH", folded.c_str(), 1);
     setenv("LAT_INSTRUMENT_QUIET", "1", 1);
 
-    std::FILE* sink = std::fopen("/dev/null", "w");
+    // A fresh sink makes a second, unintended report observable.
+    std::FILE* sink = std::tmpfile();
+    CHECK(sink != nullptr);
     lat::instrument_report(sink ? sink : stderr);
-    // İkinci çağrı no-op olmalı (g_reported koruması).
+    const auto bytes = sink ? std::ftell(sink) : 0;
+    CHECK(bytes > 0);
     lat::instrument_report(sink ? sink : stderr);
-    if (sink) std::fclose(sink);
+    if (sink) {
+        CHECK(std::ftell(sink) == bytes);
+        std::fclose(sink);
+    }
 
     std::string j = slurp(json);
     CHECK(j.find("\"mode\": \"instrument\"") != std::string::npos);
     CHECK(j.find("\"hook_tax_ns\":") != std::string::npos);
-    CHECK(j.find("lat_test_parent") != std::string::npos);
-    CHECK(j.find("lat_test_leaf") != std::string::npos);
+    // Match the complete count in this entry, not a prefix or a later function.
+    auto has_count = [&](const std::string& name, int expected) {
+        const auto pos = j.find("\"name\": \"" + name + "(int)\"");
+        if (pos == std::string::npos) return false;
+        const auto calls = j.find("\"calls\": ", pos);
+        return calls < j.find('}', pos) && j.compare(calls, j.find(',', calls) - calls,
+                                                     "\"calls\": " + std::to_string(expected)) == 0;
+    };
+    CHECK(has_count("lat_test_parent", 500));
+    CHECK(has_count("lat_test_leaf", 1000));
+    CHECK(!has_count("lat_test_parent", 50));
+    CHECK(!has_count("lat_test_parent", 1000));
 
-    // Çağrı sayıları JSON'da ilgili fonksiyonun hemen ardından gelmeli.
-    auto pos_parent = j.find("lat_test_parent");
-    CHECK(pos_parent != std::string::npos &&
-          j.find("\"calls\": 500", pos_parent) != std::string::npos);
-    auto pos_leaf = j.find("lat_test_leaf");
-    CHECK(pos_leaf != std::string::npos &&
-          j.find("\"calls\": 1000", pos_leaf) != std::string::npos);
-
-    // Flame Graph (.folded): parent;leaf yığın hiyerarşisi üretilmiş olmalı.
-    std::string f = slurp(folded);
-    auto pos_fg = f.find("lat_test_parent");
-    CHECK(pos_fg != std::string::npos);
-    CHECK(f.find("lat_test_leaf", pos_fg) != std::string::npos);
-    CHECK(f.find(';') != std::string::npos);
+    // Both names must appear as adjacent frames on the same stack.
+    const std::string f = slurp(folded);
+    CHECK(f.find("lat_test_parent(int);lat_test_leaf(int)") != std::string::npos);
 
     std::remove(json.c_str());
     std::remove(folded.c_str());

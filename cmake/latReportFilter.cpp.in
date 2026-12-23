@@ -1,0 +1,12 @@
+// Register the report filters requested by this CMake target.
+// A static library's client may compile this file in an older C++ mode.
+namespace lat {
+namespace detail {
+void configure_report_filters(bool, const char*, const char*) noexcept;
+}
+}
+
+__attribute__((constructor, no_instrument_function))
+static void lat_configure_report() {
+    lat::detail::configure_report_filters(@hide_stdlib@, "@includes@", "@excludes@");
+}

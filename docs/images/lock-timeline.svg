@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="382" viewBox="0 0 1100 382"><title>Two threads, one shared lock</title>
+<rect x="0.00" y="0" width="1100.00" height="382" rx="0" fill="#09111e"/>
+<path d="M34 53 l8 -24 h8 l-8 24Z" fill="#ff606f"/>
+<path d="M46 53 l8 -24 h8 l-8 24Z" fill="#338aff"/>
+<path d="M58 53 l8 -24 h8 l-8 24Z" fill="#a6b8d0"/>
+<text x="90" y="51" fill="#f2f6ff" font-family="Arial,Helvetica,sans-serif" font-size="28" font-weight="700" text-anchor="start">Two threads, one shared lock</text>
+<text x="1064" y="47" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="15" font-weight="500" text-anchor="end">MODE B   /   PACKET REPLAY</text>
+<path d="M34.00 75L1066.00 75" stroke="#263852" stroke-width="1" fill="none"/>
+<path d="M237.00 98L237.00 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="237.0" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">0</text>
+<path d="M337.25 98L337.25 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="337.25" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">16</text>
+<path d="M437.50 98L437.50 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="437.5" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">32</text>
+<path d="M537.75 98L537.75 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="537.75" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">48</text>
+<path d="M638.00 98L638.00 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="638.0" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">64</text>
+<path d="M738.25 98L738.25 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="738.25" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">80</text>
+<path d="M838.50 98L838.50 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="838.5" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">96</text>
+<path d="M938.75 98L938.75 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="938.75" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">112</text>
+<path d="M1039.00 98L1039.00 234" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="1039.0" y="256" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" text-anchor="middle">128 ms</text>
+<text x="34" y="127" fill="#f2f6ff" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="700" text-anchor="start">Primary</text>
+<text x="34" y="152" fill="#60b2ff" font-family="Menlo,Consolas,monospace" font-size="16" font-weight="400" text-anchor="start">flush_journal()</text>
+<rect x="237.00" y="116" width="802.00" height="34" rx="4" fill="#111f32"/>
+<rect x="237.26" y="116" width="18.98" height="34" rx="3" fill="#60b2ff"/>
+<rect x="239.26" y="119" width="14.98" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="339.58" y="116" width="18.83" height="34" rx="3" fill="#60b2ff"/>
+<rect x="341.58" y="119" width="14.83" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="439.83" y="116" width="18.83" height="34" rx="3" fill="#60b2ff"/>
+<rect x="441.83" y="119" width="14.83" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="540.08" y="116" width="18.83" height="34" rx="3" fill="#60b2ff"/>
+<rect x="542.08" y="119" width="14.83" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="640.33" y="116" width="18.83" height="34" rx="3" fill="#60b2ff"/>
+<rect x="642.33" y="119" width="14.83" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="740.58" y="116" width="18.83" height="34" rx="3" fill="#60b2ff"/>
+<rect x="742.58" y="119" width="14.83" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="840.84" y="116" width="18.83" height="34" rx="3" fill="#60b2ff"/>
+<rect x="842.84" y="119" width="14.83" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="941.08" y="116" width="18.82" height="34" rx="3" fill="#60b2ff"/>
+<rect x="943.08" y="119" width="14.82" height="2" rx="1" fill="#f2f6ff"/>
+<text x="34" y="201" fill="#f2f6ff" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="700" text-anchor="start">Secondary</text>
+<text x="34" y="226" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="16" font-weight="400" text-anchor="start">Order book wait</text>
+<rect x="237.00" y="190" width="802.00" height="34" rx="4" fill="#111f32"/>
+<rect x="237.33" y="190" width="19.07" height="34" rx="3" fill="#ff606f"/>
+<rect x="239.33" y="193" width="15.07" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="339.67" y="190" width="18.89" height="34" rx="3" fill="#ff606f"/>
+<rect x="341.67" y="193" width="14.89" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="439.92" y="190" width="18.88" height="34" rx="3" fill="#ff606f"/>
+<rect x="441.92" y="193" width="14.88" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="540.17" y="190" width="18.89" height="34" rx="3" fill="#ff606f"/>
+<rect x="542.17" y="193" width="14.89" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="640.42" y="190" width="18.88" height="34" rx="3" fill="#ff606f"/>
+<rect x="642.42" y="193" width="14.88" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="740.67" y="190" width="18.88" height="34" rx="3" fill="#ff606f"/>
+<rect x="742.67" y="193" width="14.88" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="840.92" y="190" width="18.88" height="34" rx="3" fill="#ff606f"/>
+<rect x="842.92" y="193" width="14.88" height="2" rx="1" fill="#f2f6ff"/>
+<rect x="941.17" y="190" width="18.88" height="34" rx="3" fill="#ff606f"/>
+<rect x="943.17" y="193" width="14.88" height="2" rx="1" fill="#f2f6ff"/>
+<path d="M34.00 282L1066.00 282" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="34" y="318" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="400" text-anchor="start">Primary  /  journal p99</text>
+<text x="34" y="356" fill="#60b2ff" font-family="Arial,Helvetica,sans-serif" font-size="30" font-weight="700" text-anchor="start">3.029 ms</text>
+<path d="M356.00 303L356.00 360" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="390" y="318" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="400" text-anchor="start">Secondary  /  lock p99</text>
+<text x="390" y="356" fill="#ff606f" font-family="Arial,Helvetica,sans-serif" font-size="30" font-weight="700" text-anchor="start">3.044 ms</text>
+<path d="M712.00 303L712.00 360" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="746" y="318" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="400" text-anchor="start">Updates over 500 µs</text>
+<text x="746" y="356" fill="#f2f6ff" font-family="Arial,Helvetica,sans-serif" font-size="30" font-weight="700" text-anchor="start">16 of 256</text>
+</svg>

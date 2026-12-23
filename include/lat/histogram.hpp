@@ -22,7 +22,7 @@
 #include <limits>
 
 #if defined(_MSC_VER) && !defined(__clang__)
-  #include <intrin.h>
+#include <intrin.h>
 #endif
 
 namespace lat {
@@ -40,13 +40,12 @@ inline unsigned msb_index(std::uint64_t v) noexcept {
 }
 }  // namespace detail
 
-template <unsigned SubBucketBits = 7>
-class Histogram {
+template <unsigned SubBucketBits = 7> class Histogram {
     static_assert(SubBucketBits >= 1 && SubBucketBits <= 16, "SubBucketBits 1..16 olmalı");
 
 public:
     static constexpr unsigned kS = SubBucketBits;
-    static constexpr std::uint64_t kSubCount = std::uint64_t{1} << kS;   // kova/oktav
+    static constexpr std::uint64_t kSubCount = std::uint64_t{1} << kS;  // kova/oktav
     static constexpr std::size_t kBucketCount = (65 - kS) * kSubCount;
     static constexpr double kMaxRelativeError = 1.0 / static_cast<double>(kSubCount);
 
@@ -58,7 +57,7 @@ public:
         if (n == 0) return;
         counts_[index_of(v)] += n;
         count_ += n;
-        sum_ += v * n;            // ortalama için (taşma: ~584 yıl ns; dert değil)
+        sum_ += v * n;  // ortalama için (taşma: ~584 yıl ns; dert değil)
         if (v < min_) min_ = v;
         if (v > max_) max_ = v;
     }
@@ -105,10 +104,11 @@ public:
     // (karamsar/conservative tahmin). Sonuç gerçek max'ı aşamaz.
     std::uint64_t percentile(double p) const noexcept {
         if (count_ == 0) return 0;
-        if (p <= 0.0) return min_;
+        if (!(p > 0.0)) return min_;  // NaN dahil
         if (p >= 100.0) return max_;
-        // hedef sıra: ceil(p/100 * count), en az 1
-        double exact = p / 100.0 * static_cast<double>(count_);
+        // Önce çarp: (99.9 / 100) * 1000, 999'un hemen üstüne yuvarlanır.
+        const double exact = p * static_cast<double>(count_) / 100.0;
+        if (exact >= static_cast<double>(count_)) return max_;
         std::uint64_t rank = static_cast<std::uint64_t>(exact);
         if (static_cast<double>(rank) < exact) ++rank;
         if (rank == 0) rank = 1;
@@ -125,7 +125,7 @@ public:
     }
 
     std::uint64_t count() const noexcept { return count_; }
-    std::uint64_t total() const noexcept { return sum_; }   // tüm değerlerin toplamı
+    std::uint64_t total() const noexcept { return sum_; }  // tüm değerlerin toplamı
     std::uint64_t min() const noexcept { return count_ ? min_ : 0; }
     std::uint64_t max() const noexcept { return max_; }
     double mean() const noexcept {
@@ -136,7 +136,8 @@ public:
     // Birden çok thread kendi histogramını doldurur, sonunda birleştiririz
     // (paylaşılan histograma atomic yazmak hem yavaş hem false-sharing demek).
     void merge(const Histogram& o) noexcept {
-        for (std::size_t i = 0; i < kBucketCount; ++i) counts_[i] += o.counts_[i];
+        for (std::size_t i = 0; i < kBucketCount; ++i)
+            counts_[i] += o.counts_[i];
         count_ += o.count_;
         sum_ += o.sum_;
         if (o.count_) {
@@ -145,7 +146,12 @@ public:
         }
     }
 
-    void reset() noexcept { *this = Histogram{}; }
+    void reset() noexcept {
+        // Histogram<16> can exceed the thread stack even when allocated on the heap.
+        counts_.fill(0);
+        count_ = sum_ = max_ = 0;
+        min_ = std::numeric_limits<std::uint64_t>::max();
+    }
 
 private:
     std::array<std::uint64_t, kBucketCount> counts_{};

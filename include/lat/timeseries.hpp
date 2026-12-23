@@ -13,33 +13,37 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
 #include "clock.hpp"
+#include "cpu.hpp"
 #include "export.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
 
 namespace lat {
 
-template <unsigned SubBucketBits = 4>
-class TimeSeries {
+template <unsigned SubBucketBits = 4> class TimeSeries {
 public:
     using SliceHist = Histogram<SubBucketBits>;
 
     TimeSeries(std::string name, const TickConverter& conv, double slice_ms = 50.0,
                std::size_t max_slices = 256, const Overhead& ov = {})
-        : name_(std::move(name)),
-          conv_(conv),
-          ov_(ov),
-          slice_ms_(slice_ms > 0.0 ? slice_ms : 50.0),
+        : name_(std::move(name)), conv_(conv), ov_(ov),
+          slice_ms_(slice_ms > 0.0 && std::isfinite(slice_ms) ? slice_ms : 50.0),
           slice_ticks_(std::max<ticks_t>(1, conv.from_ns(slice_ms_ * 1e6))),
           slices_(std::max<std::size_t>(1, max_slices)) {}
 
     // Zaman ekseninin başlangıç noktasını sabitle (çağrılmazsa ilk kayıtta başlar).
-    void start(ticks_t t0 = Clock::start()) noexcept {
+    void start() noexcept {
+        prepare_measurement_thread();
+        start(Clock::start());
+    }
+
+    void start(ticks_t t0) noexcept {
         t0_ = t0;
         started_ = true;
     }
@@ -51,7 +55,7 @@ public:
             started_ = true;
         }
         ticks_t elapsed = now > t0_ ? (now - t0_) : 0;
-        std::size_t idx = static_cast<std::size_t>(elapsed / slice_ticks_);
+        const auto idx = elapsed / slice_ticks_;
         if (idx >= slices_.size()) {
             ++dropped_;
             return;
@@ -63,7 +67,8 @@ public:
     void record(ticks_t duration) noexcept { record(Clock::stop(), duration); }
 
     void reset() noexcept {
-        for (std::size_t i = 0; i < active_slices_; ++i) slices_[i].reset();
+        for (std::size_t i = 0; i < active_slices_; ++i)
+            slices_[i].reset();
         active_slices_ = 0;
         dropped_ = 0;
         started_ = false;
@@ -82,7 +87,8 @@ public:
     // Tüm dilimleri tek bir toplam histograma indirger (toplam çağrı kontrolü vb.).
     std::uint64_t total_calls() const noexcept {
         std::uint64_t sum = 0;
-        for (std::size_t i = 0; i < active_slices_; ++i) sum += slices_[i].count();
+        for (std::size_t i = 0; i < active_slices_; ++i)
+            sum += slices_[i].count();
         return sum;
     }
 
@@ -101,47 +107,33 @@ private:
 
 template <unsigned S>
 inline bool write_timeseries_json(const TimeSeries<S>& ts, const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "w");
+    std::ofstream f(path);
     if (!f) return false;
-
+    f.imbue(std::locale::classic());
     const auto& conv = ts.converter();
-    std::fprintf(f,
-                 "{\n  \"mode\": \"timeseries\",\n  \"name\": \"%s\",\n"
-                 "  \"clock\": \"%s\",\n  \"ghz\": %.4f,\n  \"overhead_ns\": %.2f,\n"
-                 "  \"slice_ms\": %.3f,\n  \"dropped\": %llu,\n  \"slices\": [",
-                 detail::json_escape(ts.name()).c_str(),
-                 detail::json_escape(Clock::name).c_str(), conv.ghz(),
-                 conv.to_ns(ts.overhead().min), ts.slice_ms(),
-                 static_cast<unsigned long long>(ts.dropped()));
-
+    f << "{\n  \"mode\": \"timeseries\",\n  \"name\": \"" << detail::json_escape(ts.name())
+      << "\",\n  \"clock\": \"" << detail::json_escape(Clock::name)
+      << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4) << conv.ghz()
+      << ",\n  \"overhead_ns\": " << std::setprecision(2) << conv.to_ns(ts.overhead().min)
+      << ",\n  \"slice_ms\": " << std::setprecision(3) << ts.slice_ms()
+      << ",\n  \"dropped\": " << ts.dropped() << ",\n  \"slices\": [";
     for (std::size_t i = 0; i < ts.slice_count(); ++i) {
         const auto& h = ts.slice(i);
-        double t_ms = static_cast<double>(i) * ts.slice_ms();
-        std::fprintf(f,
-                     "%s\n    {\n      \"t_ms\": %.3f,\n      \"calls\": %llu,\n"
-                     "      \"min_ns\": %.2f,\n      \"mean_ns\": %.2f,\n"
-                     "      \"p50_ns\": %.2f,\n      \"p90_ns\": %.2f,\n"
-                     "      \"p99_ns\": %.2f,\n      \"p999_ns\": %.2f,\n"
-                     "      \"max_ns\": %.2f,\n      \"buckets\": [",
-                     i == 0 ? "" : ",", t_ms, static_cast<unsigned long long>(h.count()),
-                     conv.to_ns(h.min()), conv.to_ns(h.mean()),
-                     conv.to_ns(h.percentile(50.0)), conv.to_ns(h.percentile(90.0)),
-                     conv.to_ns(h.percentile(99.0)), conv.to_ns(h.percentile(99.9)),
-                     conv.to_ns(h.max()));
-
-        bool bfirst = true;
-        for (std::size_t b = 0; b < TimeSeries<S>::SliceHist::kBucketCount; ++b) {
-            std::uint64_t c = h.count_at_index(b);
-            if (!c) continue;
-            std::fprintf(f, "%s[%.2f, %llu]", bfirst ? "" : ", ",
-                         conv.to_ns(TimeSeries<S>::SliceHist::highest_of(b)),
-                         static_cast<unsigned long long>(c));
-            bfirst = false;
-        }
-        std::fprintf(f, "]\n    }");
+        if (i) f << ',';
+        f << "\n    {\n      \"t_ms\": " << std::setprecision(3) << i * ts.slice_ms()
+          << ",\n      \"calls\": " << h.count() << ",\n      \"min_ns\": " << std::setprecision(2)
+          << conv.to_ns(h.min()) << ",\n      \"mean_ns\": " << conv.to_ns(h.mean())
+          << ",\n      \"p50_ns\": " << conv.to_ns(h.percentile(50.0))
+          << ",\n      \"p90_ns\": " << conv.to_ns(h.percentile(90.0))
+          << ",\n      \"p99_ns\": " << conv.to_ns(h.percentile(99.0))
+          << ",\n      \"p999_ns\": " << conv.to_ns(h.percentile(99.9))
+          << ",\n      \"max_ns\": " << conv.to_ns(h.max()) << ",\n      \"buckets\": [";
+        detail::write_buckets(f, h, conv, 0);
+        f << "]\n    }";
     }
-    std::fprintf(f, "\n  ]\n}\n");
-    bool ok = std::fclose(f) == 0;
+    f << "\n  ]\n}\n";
+    f.close();
+    const bool ok = !f.fail();
     std::fprintf(stderr, ok ? "lat: zaman serisi yazildi -> %s\n" : "lat: HATA, yazilamadi -> %s\n",
                  path.c_str());
     return ok;
@@ -150,19 +142,19 @@ inline bool write_timeseries_json(const TimeSeries<S>& ts, const std::string& pa
 template <unsigned S>
 inline void report_timeseries(const TimeSeries<S>& ts, std::FILE* out = stdout) {
     const auto& conv = ts.converter();
-    std::fprintf(out,
-                 "\n== lat zaman serisi: %s | %zu dilim (%.1f ms) | toplam %llu olcum ==\n",
+    std::fprintf(out, "\n== lat zaman serisi: %s | %zu dilim (%.1f ms) | toplam %llu olcum ==\n",
                  ts.name().c_str(), ts.slice_count(), ts.slice_ms(),
                  static_cast<unsigned long long>(ts.total_calls()));
-    std::fprintf(out, "%10s %10s %10s %10s %10s %10s\n", "t(ms)", "adet", "p50", "p99", "p99.9", "max");
+    std::fprintf(out, "%10s %10s %10s %10s %10s %10s\n", "t(ms)", "adet", "p50", "p99", "p99.9",
+                 "max");
     std::size_t step = ts.slice_count() > 20 ? (ts.slice_count() + 19) / 20 : 1;
     for (std::size_t i = 0; i < ts.slice_count(); i += step) {
         const auto& h = ts.slice(i);
         std::fprintf(out, "%10.1f %10llu %10.1f %10.1f %10.1f %10.1f   (ns)\n",
                      static_cast<double>(i) * ts.slice_ms(),
-                     static_cast<unsigned long long>(h.count()),
-                     conv.to_ns(h.percentile(50.0)), conv.to_ns(h.percentile(99.0)),
-                     conv.to_ns(h.percentile(99.9)), conv.to_ns(h.max()));
+                     static_cast<unsigned long long>(h.count()), conv.to_ns(h.percentile(50.0)),
+                     conv.to_ns(h.percentile(99.0)), conv.to_ns(h.percentile(99.9)),
+                     conv.to_ns(h.max()));
     }
     if (ts.dropped()) {
         std::fprintf(out, "(%llu olcum max_slices siniri nedeniyle atlandi)\n",
