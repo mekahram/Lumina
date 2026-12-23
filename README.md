@@ -2,7 +2,17 @@
 
 [![ci](https://github.com/mekahram/Lumina/actions/workflows/ci.yml/badge.svg)](https://github.com/mekahram/Lumina/actions/workflows/ci.yml)
 
-Lumina, C++17 uygulamalarında fonksiyon sürelerini, gecikme dağılımlarını ve iş parçacıkları arasındaki beklemeleri ölçer. CMake paketinin adı `lat`. HTML raporları İngilizcedir ve çevrimdışı açılır.
+Lumina, C++17 uygulamalarında fonksiyonların ne kadar sürdüğünü, gecikmenin ne zaman yükseldiğini ve hangi iş parçacığının kilit beklediğini gösterir. CMake paketinin adı `lat`. İngilizce HTML raporlarını çevrimdışı açabilirsin.
+
+[Hızlı başlangıç](#mod-b-ile-hızlı-başlangıç) · [Flame graph](#flame-graph) · [Kaynak kod](#fonksiyondan-kaynak-satırına-git) · [CMake](#cmake-bağlantısı) · [Mikrobenchmark](#mikrobenchmark-ve-zaman-serisi) · [Kurulum](#kurulum-ve-doğrulama)
+
+![Primary üzerinde sekiz uzun günlük yazma çağrısı, Secondary üzerinde aynı anlarda sekiz kilit beklemesi](docs/images/lock-timeline.svg)
+
+**Tek bir bekleme iki iş parçacığını nasıl etkiler?** [Mod B örneğinde](examples/mode_b/pipeline.cpp) `Primary` kilidi tutarken günlük yazımını taklit etmek için bekler. Mavi aralıklar 500 µs’yi aşan `flush_journal` çağrılarını, kırmızılar `Secondary` üzerindeki kilit beklemelerini gösterir. Bu koşuda 256 güncellemenin 16’sı 500 µs bütçesini aştı.
+
+Zaman çizelgesi, çağrı ağacı, kaynak kod ve p99 karşılaştırması örnek kayıtlardan README için çizildi. [Görsellerin veri kaynaklarını incele](docs/visualization.md#mod-b-görsellerinin-veri-kaynakları). Süreler donanıma ve zamanlayıcıya göre değişir.
+
+## Ölçüm yöntemini seç
 
 | Ne ölçmek istiyorsun? | CMake bağlantısı | Sonuç |
 |---|---|---|
@@ -22,12 +32,40 @@ cmake --build build/mode-b-demo --target mode_b_demo -j
 python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --runs 3
 ```
 
-**`build/mode-b/index.html` dosyasını aç.** [Örnek uygulama](examples/mode_b) iki iş parçacığıyla aynı emir defterine 256 güncelleme uygular. `baseline` ve `candidate` aynı hesaplamayı yapar. İkinci koşuda `Primary` her 16. pakette kilit altındayken 2 ms bekler. Böylece tek bir beklemenin diğer iş parçacığının bütçesini nasıl etkilediğini izleyebilirsin.
+**`build/mode-b/index.html` dosyasını aç.** [Örnek uygulama](examples/mode_b) her tekrarda iki kayıt alır. `baseline` ve `candidate` iki iş parçacığıyla aynı emir defterine 256 güncelleme uygular. `candidate` kaydında `Primary` her 16. pakette kilidi tutarken 2 ms bekleme ister. Gerçekte geçen süre daha uzun olabilir.
 
-1. **Inspect candidate** ile oturumu aç. **10 longest captured calls** bölümünde bir `feed::process_packet` çağrısını genişlet. `Update deadline → feed::publish → feed::flush_journal` yolundaki süreyi incele.
-2. `Secondary` iş parçacığını seç. **Lock contention** bölümünde `Order book` kilidinin bekleme süresini, **Session totals** bölümünde 500 µs bütçesini aşan çağrıları karşılaştır. Zamanlayıcıya bağlı olarak ihlal sayıları değişebilir.
-3. **Differential flame graph** üzerinde `Normalized share` ile süre payını, `Absolute time` ile toplam süreyi karşılaştır. Kırmızı artışı, mavi azalışı gösterir. Bir çerçeveye tıklayarak yakınlaş.
-4. Ana sayfadaki tablo, üç tekrarın her birinde hesaplanan p99 değerlerinin ortalamasını gösterir. Grafikler son kayıt çiftini gösterir. 128 paketlik kısa bir koşu, çok yüksek yüzdelikler için sınırlı veri sağlar.
+### İç içe çağrıların maliyeti
+
+**Inspect candidate** ile oturumu aç. **10 longest captured calls** bölümünde `Primary` üzerindeki bir `feed::process_packet` çağrısını genişlet.
+
+![İlk paketin çağrı ağacında process_packet 3,042 ms sürüyor. Alt çağrılar çıkarıldığında kendi süresi 125 ns](docs/images/call-tree.svg)
+
+**Inclusive** alt çağrıları içerir. **Self** görünür alt çağrıların sürelerini çıkarır. Bu pakette `process_packet` toplam 3,042 ms sürdü. Bunun 3,029 ms’si `flush_journal` içinde geçti. İki süreyi toplarsan aynı beklemeyi iki kez sayarsın.
+
+`Secondary` iş parçacığını seç. **Lock contention** tablosunda `Order book` beklemesine, **Session totals** içinde `Update deadline` ihlallerine bak. Yukarıdaki zaman çizelgesinde gördüğün ikinci gecikmeyi burada bulabilirsin.
+
+### Flame graph
+
+`flame.html` içinde **Hide Standard Library** ve **Collapse Templates** filtrelerini aç. Bir kutuya tıklayarak o çağrı yoluna yakınlaş. **Clear filters** ile filtreleri temizle. [Tüm filtreleri incele](docs/visualization.md).
+
+![Çağrı ağacının sol dalında flush_journal, sağ dalında Order book beklemesi baskın](docs/images/packet-flame.svg)
+
+Grafiği aşağıdan yukarı oku. Kutunun genişliği o çağrı yolunda biriken süreyi gösterir. İki iş parçacığı aynı anda çalışabildiği için üstteki toplam, uygulamanın baştan sona geçen süresinden farklı olabilir.
+
+**Hangi fonksiyon kilidi bekledi?** `reverse.html` içinde `Order book` ile başla ve yukarı doğru `feed::publish` ile `feed::process_packet` çağrılarına git.
+
+![Ters flame graph üzerinde Order book beklemesinden publish ve process_packet çağrılarına giden yol](docs/images/packet-reverse.svg)
+
+### İki sürümü karşılaştır
+
+`index.html` tablosu üç koşunun her birinde hesaplanan p99 değerlerinin ortalamasını gösterir. Bu örnekte `Primary` üzerindeki `decode` benzer kalırken `Secondary` üzerindeki kilit beklemesi 143 ns’den 3,033 ms’ye çıktı.
+
+![Üç tekrarın ortalama p99 değerleri. Mavi noktalar referansı, kırmızı noktalar aday sürümü gösteriyor](docs/images/regression.svg)
+
+**Differential flame graph** bağlantısında son kayıt çiftini aç. `Normalized share` ile süre payını, `Absolute time` ile toplam süreyi karşılaştır. Kırmızı artışı, mavi azalışı gösterir. İş parçacığı başına 128 paketlik bu kısa koşuda birkaç örnek p99’u belirgin biçimde etkileyebilir.
+
+<details>
+<summary>Üretilen dosyalar ve kayıt dizinleri</summary>
 
 | `build/mode-b/` altındaki çıktı | İçerik |
 |---|---|
@@ -40,6 +78,8 @@ python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo --runs 3
 
 [run.py](examples/mode_b/run.py) olmadan `./build/mode-b-demo/mode_b_demo` çalıştırırsan geçerli dizine birer `baseline.json`, `baseline.lat`, `candidate.json` ve `candidate.lat` yazılır. Dosyalar sonraki çalıştırmada yenilenir. Raporları ayrı tutmak için betiğe `--out başka-bir-dizin` ver.
 
+</details>
+
 ## Fonksiyondan kaynak satırına git
 
 Hızlı başlangıçtaki derlemeyle [Source Code Correlation](docs/source-correlation.md) görünümünü çalıştır.
@@ -49,7 +89,13 @@ python3 examples/mode_b/run.py --app build/mode-b-demo/mode_b_demo \
   --source-root . --github mekahram/Lumina --out build/source-demo
 ```
 
-`build/source-demo/index.html` içinde **Source correlation** bağlantısını aç. `feed::flush_journal` fonksiyonunu seçerek p99 değişimini ve kaynak satırını gör. **10 longest captured calls** bölümünde bir alt çağrıya tıklayarak ilgili dosyaya geçebilirsin. Süreler fonksiyona aittir. Satır ısı haritası için ayrıca `--pc-samples` ile gerçek adres örneklerini ver.
+`build/source-demo/index.html` içinde **Source correlation** bağlantısını aç. `Primary` üzerinde `feed::flush_journal` fonksiyonunu seç. **10 longest captured calls** bölümünde kaynak eşleşmesi bulunan bir alt çağrıya tıklayarak da ilgili dosyaya geçebilirsin.
+
+![pipeline.cpp içinde publish kilidi tutarken flush_journal çağrılıyor. Bu fonksiyonun son aday kaydındaki p99 değeri 3,029 ms](docs/images/source.svg)
+
+[`pipeline.cpp`](examples/mode_b/pipeline.cpp#L22-L31) içinde 28. satırda kilit alınır. 30. satırda çağrılan `flush_journal`, 24. satırdaki beklemeyi kilit hâlâ tutulurken yapar. **Concurrent calls during lock contention** ile örtüşen çağrıları bulabilirsin. Kilidi hangi çağrının tuttuğunu koddan doğrula.
+
+Buradaki p99 son kayıt çiftinde **fonksiyonun tamamını** kapsar. Satır bazında ısı haritası için [`--pc-samples` ile adres örnekleri](docs/source-correlation.md#adres-örnekleriyle-satır-ısı-haritası) ver.
 
 Kendi uygulamanda `python3 tools/plot_profile.py session.lat -e ./my_app --source-root . -o source.html` kullan. Klasik Mod B JSON dosyası da desteklenir. **Kaynak paylaşımı** için dikkatli ol. `--source-root` seçilen dizindeki C++ satırlarını HTML ve çözülmüş JSON içine kopyalar. `--github` isteğe bağlıdır.
 
@@ -148,9 +194,12 @@ python3 tools/plot_profile.py resolved.json -o resolved.html
 
 ```sh
 python3 tools/serve_profile.py build/mode-b/live.lat
+
+# Kaynak kodlu örnek için bunun yerine
+python3 tools/serve_profile.py build/source-demo/live.source.json
 ```
 
-[Paneli aç](http://127.0.0.1:8765/) ve ayrı bir terminalde `run.py` komutunu yeniden çalıştır. Sunucu tamamlanan kayıtları üç saniyede bir kontrol eder. Uzak makineye bağlanmak için `ssh -N -L 8765:127.0.0.1:8765 user@host` kullan.
+[Paneli aç](http://127.0.0.1:8765/) ve ayrı bir terminalde aynı çıktı dizinine yazan `run.py` komutunu yeniden çalıştır. Sunucu tamamlanan kayıtları üç saniyede bir kontrol eder. Uzak makineye bağlanmak için `ssh -N -L 8765:127.0.0.1:8765 user@host` kullan.
 
 - **Linux** üzerinde `--perf --hz 997` ile ayrı bir örnekleme koşusu ekleyebilirsin. `perf` kurulu olmalı ve sistem bu ölçüme izin vermeli. Örnek, `Primary` üzerinde çevrim, komut, önbellek kaçırma ve yanlış dal tahmini sayaçlarını dener. Erişilemeyen sayaçlar `unavailable` görünür.
 - **macOS** üzerinde Clang ile Mod B kullanılabilir. Örnekte yerleşik donanım sayaçları ve CPU kimliği mevcut değildir.
@@ -184,6 +233,22 @@ python3 tools/plot_profile.py stacks.folded -o flame.html
 ```
 
 Klasik JSON özet ve histogram kovalarını, CSV ölçüm başına bir satır içerir. Klasik rapor saat okuma maliyetini düzeltir. Oturum ölçümleri bu maliyeti içerir. **Oturum moduna geçtiğinde `LAT_OUTPUT` ve `LAT_FLAMEGRAPH` yerine `lat::profiler::save()` ve `plot_profile.py` kullan.**
+
+### Fonksiyonların gecikme dağılımı
+
+![Mod A örneğindeki dört fonksiyonun yüzdelikleri, süre payları ve çağrı sayıları](docs/dashboard_overview.png)
+
+[`profile_demo_scope`](examples/profile_demo.cpp) iki iş parçacığında toplam iki milyon mesaj işler. `on_message` üst çağrıdır. Alt fonksiyonların süreleri de bu ölçüme dahildir. Panodaki süre paylarını okurken bu örtüşmeyi hesaba kat.
+
+![İki milyon on_message çağrısının histogramında p50 yaklaşık 208 ns, p99 yaklaşık 333 ns](docs/images/message-histogram.png)
+
+Histogramda `--only` ile tek bir fonksiyona odaklanabilirsin. **Above range** yatay eksenin dışında kalan örnek sayısını gösterir.
+
+```sh
+# Statik grafikler için Matplotlib gerekir
+python3 tools/plot_profile.py scope.json --kind all -o overview.png
+python3 tools/plot_profile.py scope.json --kind hist --only on_message -o messages.png
+```
 
 ## Ölçümden önce CPU seçimi
 
@@ -228,14 +293,17 @@ ardından `Remove-Item Env:LAT_PIN_CPU` ile ayarı kaldırabilirsin.
 | Sabit hızda trafik | [co_demo](examples/co_demo.cpp) | `lat::run_at_rate` ile hizmet süresini planlanan başlangıçtan itibaren yanıt süresiyle karşılaştır. `record_corrected` ile bilinen aralığa göre histogramı düzeltebilirsin. |
 | Zaman serisi | [timeseries_demo](examples/timeseries_demo.cpp) | `lat::TimeSeries<>` ve `lat::report_timeseries` ile gecikmedeki sıçramaları zaman dilimlerine ayır. |
 
-<details>
-<summary>Coordinated omission ve ısı haritası örnekleri</summary>
+### Sırada bekleme süresi
 
-![Planlanan ve gerçek başlangıca göre gecikme](docs/coordinated_omission.png)
+![Saniyede 100 bin istekte planlanan başlangıca göre yanıt süresi, yüksek yüzdeliklerde hizmet süresinden ayrılıyor](docs/coordinated_omission.png)
 
-![Zaman serisi ve gecikme ısı haritası](docs/timeseries_heatmap.png)
+`co_demo` her 20.000 çağrıda bir 2 ms duraklar. Mavi `service` eğrisi işlem süresini, kırmızı `response` eğrisi planlanan başlangıçtan bitişe kadar geçen süreyi gösterir. Bu koşuda p99.9 hizmet süresi 208 ns iken beklemeyi de içeren yanıt süresi 1,81 ms oldu.
 
-</details>
+### Zaman serisi ve ısı haritası
+
+![25 ms dilimlerde ilk 150 ms ısınma ve son 300 ms içinde iki ayrı gecikme bandı](docs/timeseries_heatmap.png)
+
+`timeseries_demo` ölçümleri 25 ms’lik dilimlere ayırır. Son 300 ms’de üst panelde p50 ile p99 ayrılır. Alt paneldeki iki parlak yatay şerit aynı zaman aralığında iki farklı hızda çalışan işleri gösterir.
 
 ```sh
 LAT_OUTPUT=co.json ./build/co_demo
@@ -244,8 +312,8 @@ python3 tools/plot_profile.py co.json -o summary.html
 python3 tools/plot_profile.py ts.json -o timeseries.html
 
 # Matplotlib gerektiren statik grafikler
-python3 tools/plot_profile.py co.json --kind all -o summary.png
-python3 tools/plot_profile.py ts.json --kind heatmap -o heatmap.png
+python3 tools/plot_profile.py co.json --kind percentile -o response.png
+python3 tools/plot_profile.py ts.json --kind timeseries -o timeseries.png
 python3 tools/plot_profile.py v0.json v1.json --kind diff -o difference.svg
 ```
 
@@ -282,6 +350,7 @@ macOS üzerinde `clang-format` komutu PATH içinde bulunmuyorsa `xcrun clang-for
 
 ## Ayrıntılı kılavuzlar
 
+- [Kaynak kod eşleştirme](docs/source-correlation.md) derleme yollarını eşlemeyi, kod parçalarını rapora eklemeyi ve satır ısı haritası oluşturmayı anlatır.
 - [Oturumlar ve analiz](docs/sessions.md) gerçek zamanlı kayıt sınırlarını, veri biçimini, istatistikleri ve platform sayaçlarını açıklar.
 - [Kurulum ve entegrasyon](docs/integration.md) `find_package`, `FetchContent`, `add_subdirectory`, Mod B filtreleri ve VxWorks ayarlarını içerir.
 - [Mimari](docs/architecture.md) saatleri, histogramları ve iç içe çağrıların ölçümünü açıklar.
