@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="370" viewBox="0 0 1100 370"><title>Mean p99 across three runs</title>
+<rect x="0.00" y="0" width="1100.00" height="370" rx="0" fill="#09111e"/>
+<path d="M34 53 l8 -24 h8 l-8 24Z" fill="#ff606f"/>
+<path d="M46 53 l8 -24 h8 l-8 24Z" fill="#338aff"/>
+<path d="M58 53 l8 -24 h8 l-8 24Z" fill="#a6b8d0"/>
+<text x="90" y="51" fill="#f2f6ff" font-family="Arial,Helvetica,sans-serif" font-size="28" font-weight="700" text-anchor="start">Mean p99 across three runs</text>
+<text x="1064" y="47" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="15" font-weight="500" text-anchor="end">LOG SCALE   /   SELECTED METRICS</text>
+<path d="M34.00 75L1066.00 75" stroke="#263852" stroke-width="1" fill="none"/>
+<path d="M378.00 126L378.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="378" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">10 ns</text>
+<path d="M442.00 126L442.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="442" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">100 ns</text>
+<path d="M506.00 126L506.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="506" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">1 µs</text>
+<path d="M570.00 126L570.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="570" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">10 µs</text>
+<path d="M634.00 126L634.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="634" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">100 µs</text>
+<path d="M698.00 126L698.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="698" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">1 ms</text>
+<path d="M762.00 126L762.00 312" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="762" y="340" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" text-anchor="middle">10 ms</text>
+<text x="34" y="109" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start">Thread</text>
+<text x="177" y="109" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start">Measurement</text>
+<text x="918" y="109" fill="#60b2ff" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end">Baseline</text>
+<text x="1064" y="109" fill="#ff606f" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end">Candidate</text>
+<text x="34" y="148" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="start">Primary</text>
+<text x="177" y="148" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="start">decode</text>
+<path d="M566.23 142L565.03 142" stroke="#8195b4" stroke-width="3" fill="none"/>
+<circle cx="566.23" cy="142" r="7" fill="#60b2ff"/>
+<circle cx="565.03" cy="142" r="5" fill="#ff606f"/>
+<text x="918" y="148" fill="#60b2ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">8.73 µs</text>
+<text x="1064" y="148" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">8.36 µs</text>
+<text x="34" y="186" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="start">Primary</text>
+<text x="177" y="186" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="start">flush_journal</text>
+<path d="M436.82 180L728.73 180" stroke="#8195b4" stroke-width="3" fill="none"/>
+<circle cx="436.82" cy="180" r="7" fill="#60b2ff"/>
+<circle cx="728.73" cy="180" r="5" fill="#ff606f"/>
+<text x="918" y="186" fill="#60b2ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">83 ns</text>
+<text x="1064" y="186" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">3.021 ms</text>
+<text x="34" y="224" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="start">Primary</text>
+<text x="177" y="224" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="start">Update deadline</text>
+<path d="M571.12 218L728.84 218" stroke="#8195b4" stroke-width="3" fill="none"/>
+<circle cx="571.12" cy="218" r="7" fill="#60b2ff"/>
+<circle cx="728.84" cy="218" r="5" fill="#ff606f"/>
+<text x="918" y="224" fill="#60b2ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">10.41 µs</text>
+<text x="1064" y="224" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">3.033 ms</text>
+<text x="34" y="262" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="start">Secondary</text>
+<text x="177" y="262" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="start">Order book</text>
+<path d="M451.94 256L728.84 256" stroke="#8195b4" stroke-width="3" fill="none"/>
+<circle cx="451.94" cy="256" r="7" fill="#60b2ff"/>
+<circle cx="728.84" cy="256" r="5" fill="#ff606f"/>
+<text x="918" y="262" fill="#60b2ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">143 ns</text>
+<text x="1064" y="262" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">3.033 ms</text>
+<text x="34" y="300" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="start">Secondary</text>
+<text x="177" y="300" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="start">Update deadline</text>
+<path d="M575.07 294L728.91 294" stroke="#8195b4" stroke-width="3" fill="none"/>
+<circle cx="575.07" cy="294" r="7" fill="#60b2ff"/>
+<circle cx="728.91" cy="294" r="5" fill="#ff606f"/>
+<text x="918" y="300" fill="#60b2ff" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">12.00 µs</text>
+<text x="1064" y="300" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="17" font-weight="500" text-anchor="end">3.040 ms</text>
+</svg>

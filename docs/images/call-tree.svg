@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="386" viewBox="0 0 1100 386"><title>Inside a single packet</title>
+<rect x="0.00" y="0" width="1100.00" height="386" rx="0" fill="#09111e"/>
+<path d="M34 53 l8 -24 h8 l-8 24Z" fill="#ff606f"/>
+<path d="M46 53 l8 -24 h8 l-8 24Z" fill="#338aff"/>
+<path d="M58 53 l8 -24 h8 l-8 24Z" fill="#a6b8d0"/>
+<text x="90" y="51" fill="#f2f6ff" font-family="Arial,Helvetica,sans-serif" font-size="28" font-weight="700" text-anchor="start">Inside a single packet</text>
+<text x="1064" y="47" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="15" font-weight="500" text-anchor="end">PRIMARY   /   FIRST CALL</text>
+<path d="M34.00 75L1066.00 75" stroke="#263852" stroke-width="1" fill="none"/>
+<text x="36" y="110" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="start">Call tree</text>
+<text x="640" y="110" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end">Inclusive</text>
+<text x="832" y="110" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end">Self</text>
+<text x="1062" y="110" fill="#a6b8d0" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="600" text-anchor="end">Share of call</text>
+<text x="40" y="148" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="start">feed::process_packet</text>
+<text x="640" y="148" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">3.042 ms</text>
+<text x="832" y="148" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">125 ns</text>
+<rect x="876.00" y="134" width="186.00" height="12" rx="3" fill="#263852"/>
+<rect x="876.00" y="134" width="186.00" height="12" rx="3" fill="#60b2ff"/>
+<path d="M48.00 160L48.00 183" stroke="#506987" stroke-width="2" fill="none"/>
+<path d="M48.00 183L65.00 183" stroke="#506987" stroke-width="2" fill="none"/>
+<text x="72" y="189" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="start">Update deadline</text>
+<text x="640" y="189" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">3.042 ms</text>
+<text x="832" y="189" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">168 ns</text>
+<rect x="876.00" y="175" width="186.00" height="12" rx="3" fill="#263852"/>
+<rect x="876.00" y="175" width="185.99" height="12" rx="3" fill="#60b2ff"/>
+<path d="M80.00 201L80.00 224" stroke="#506987" stroke-width="2" fill="none"/>
+<path d="M80.00 224L97.00 224" stroke="#506987" stroke-width="2" fill="none"/>
+<text x="104" y="230" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="start">feed::decode</text>
+<text x="640" y="230" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">10.79 µs</text>
+<text x="832" y="230" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">10.79 µs</text>
+<rect x="876.00" y="216" width="186.00" height="12" rx="3" fill="#263852"/>
+<rect x="876.00" y="216" width="0.66" height="12" rx="3" fill="#60b2ff"/>
+<path d="M80.00 201L80.00 265" stroke="#506987" stroke-width="2" fill="none"/>
+<path d="M80.00 265L97.00 265" stroke="#506987" stroke-width="2" fill="none"/>
+<text x="104" y="271" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="start">feed::publish</text>
+<text x="640" y="271" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">3.031 ms</text>
+<text x="832" y="271" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">2.04 µs</text>
+<rect x="876.00" y="257" width="186.00" height="12" rx="3" fill="#263852"/>
+<rect x="876.00" y="257" width="185.32" height="12" rx="3" fill="#60b2ff"/>
+<path d="M112.00 283L112.00 306" stroke="#506987" stroke-width="2" fill="none"/>
+<path d="M112.00 306L129.00 306" stroke="#506987" stroke-width="2" fill="none"/>
+<text x="136" y="312" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="start">Order book</text>
+<text x="640" y="312" fill="#f2f6ff" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">83 ns</text>
+<text x="832" y="312" fill="#a6b8d0" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">83 ns</text>
+<rect x="876.00" y="298" width="186.00" height="12" rx="3" fill="#263852"/>
+<rect x="876.00" y="298" width="0.01" height="12" rx="3" fill="#60b2ff"/>
+<rect x="26.00" y="326" width="1048.00" height="39" rx="4" fill="#2c1a29"/>
+<path d="M112.00 283L112.00 347" stroke="#506987" stroke-width="2" fill="none"/>
+<path d="M112.00 347L129.00 347" stroke="#506987" stroke-width="2" fill="none"/>
+<text x="136" y="353" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="500" text-anchor="start">feed::flush_journal</text>
+<text x="640" y="353" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">3.029 ms</text>
+<text x="832" y="353" fill="#ff606f" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="400" text-anchor="end">3.029 ms</text>
+<rect x="876.00" y="339" width="186.00" height="12" rx="3" fill="#263852"/>
+<rect x="876.00" y="339" width="185.19" height="12" rx="3" fill="#ff606f"/>
+</svg>

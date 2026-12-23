@@ -93,7 +93,7 @@ include(FetchContent)
 FetchContent_Declare(
   lat
   GIT_REPOSITORY https://github.com/mekahram/Lumina.git
-  GIT_TAG c4c17753cd684383d459ea95fbef357f9e17e4d4  # Oturum örneğini içeren sürüm
+  GIT_TAG cadf5c4c139364feadefd5a4f65807e4a2b3a248  # Kaynak kod eşleştirmesini içeren sürüm
 )
 FetchContent_MakeAvailable(lat)
 
