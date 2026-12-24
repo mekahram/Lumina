@@ -5,6 +5,7 @@ Examples:
   python3 tools/plot_profile.py run.json -o report.html
   python3 tools/plot_profile.py baseline.json candidate.json --kind diff -o diff.svg
   python3 tools/plot_profile.py timeseries.json --kind timeseries -o timeline.png
+  python3 tools/plot_profile.py timeline.json -o correlation.html
   python3 tools/plot_profile.py stacks.folded -o flame.svg
   python3 tools/plot_profile.py session.lat -e ./app --source-root . -o source.html
 
@@ -616,6 +617,20 @@ def main():
 
     # 2) mode="timeseries" JSON otomatik algılama
     first_doc = trace_report.read(args.files[0])
+    if first_doc.get("mode") == "timeline":
+        if len(args.files) != 1:
+            ap.error("Supply one timeline at a time")
+        out = (args.html or "timeline.html") if args.output == "latency.png" else args.output
+        if args.kind != "percentile" or not out.lower().endswith((".html", ".htm")):
+            ap.error("Timelines require HTML output")
+        if args.html and args.html != out:
+            ap.error("Supply a single HTML path for a timeline")
+        try:
+            html_report.write_timeline_html(first_doc, out, args.title or "TimePoint Correlation")
+        except ValueError as exc:
+            ap.error(str(exc))
+        print(f"Wrote (Timeline HTML): {out}")
+        return
     if first_doc.get("mode") == "trace":
         if len(args.files) != 1:
             ap.error("Supply one session at a time")

@@ -1,5 +1,6 @@
 """Offline performance reports with embedded SVG charts and data."""
 import json
+import math
 from pathlib import Path
 
 
@@ -29,6 +30,32 @@ def build_html_report(datasets: list, title: str = "lat Performance Report") -> 
 def write_html_report(datasets: list, output_path: str, title: str = "lat Performance Report") -> None:
     html = build_html_report(datasets, title=title)
     Path(output_path).write_text(html, encoding="utf-8")
+
+
+def write_timeline_html(doc: dict, output_path: str, title: str = "TimePoint Correlation") -> None:
+    """Validate raw integer timestamps before embedding them in a portable report."""
+    names, rows, rate = doc.get("names"), doc.get("ticks"), doc.get("ticks_per_ns")
+    if doc.get("mode") != "timeline" or doc.get("version") != 1:
+        raise ValueError("Expected a version 1 timeline")
+    if (not isinstance(names, list) or len(names) < 2 or
+            not all(isinstance(n, str) and n for n in names) or len(set(names)) != len(names)):
+        raise ValueError("Expected at least two distinct checkpoint names")
+    if type(rate) not in (int, float) or not 0 < rate <= 1e308 or not math.isfinite((2**64 - 1) / rate):
+        raise ValueError("Invalid timeline ticks_per_ns")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("No complete iterations")
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, list) or len(row) != len(names):
+            raise ValueError(f"Incomplete iteration {i}")
+        previous = 0
+        for value in row:
+            if not (isinstance(value, str) and value.isascii() and value.isdecimal()
+                    and len(value) <= 20 and previous <= int(value) < 2**64):
+                raise ValueError(f"Invalid or decreasing tick in iteration {i}")
+            previous = int(value)
+    template = Path(__file__).with_name("timeline.html").read_text(encoding="utf-8")
+    data = json.dumps(dict(doc, title=title), allow_nan=False).replace("<", r"\u003c")
+    Path(output_path).write_text(template.replace("__TIMELINE__", data), encoding="utf-8")
 
 
 def build_timeseries_html(ts_data: dict, title: str = "lat Time Series & Heatmap") -> str:

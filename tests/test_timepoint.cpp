@@ -1,4 +1,5 @@
 #include <lat/measurements.hpp>
+#include <lat/timeline.hpp>
 #include <cstdio>
 #include <limits>
 #include <type_traits>
@@ -71,5 +72,36 @@ int main() {
     marks.reset();
     CHECK(marks.size() == 0 && marks.mark("Start") && marks.mark("End"));
     CHECK(marks.previous(1).valid());
+
+    lat::Timeline<3, 2> timeline;
+    CHECK(!timeline.end_iteration() && !timeline.mark("idle", a));
+    CHECK(!timeline.point(0, 0) && !timeline.duration(0, 0, 2).valid());
+    CHECK(timeline.begin_iteration() && timeline.mark("A", a));
+    CHECK(!timeline.mark("A", b) && !timeline.end_iteration());
+    CHECK(timeline.begin_iteration() && timeline.mark("A", b));
+    CHECK(!timeline.mark("B", a));
+    CHECK(timeline.begin_iteration() && !timeline.mark(nullptr));
+    CHECK(timeline.begin_iteration() && !timeline.end_iteration());
+    CHECK(timeline.size() == 0 && timeline.dropped() == 4);
+    CHECK(timeline.begin_iteration() && timeline.mark("A", a) && timeline.mark("B", b));
+    CHECK(timeline.mark("C", c) && timeline.end_iteration());
+    CHECK(timeline.point(0, 1)->ticks() == 120 && !timeline.point(0, 3));
+    CHECK(timeline.duration(0, 0, 2).ticks() == 70 && !timeline.duration(0, 2, 1).valid());
+    CHECK(!timeline.duration(0, 0, 3).valid() && !timeline.duration(0, 1, 1).valid());
+    CHECK(timeline.begin_iteration() && !timeline.mark("B", a));
+    CHECK(timeline.begin_iteration() && timeline.mark("A", a) && !timeline.end_iteration());
+    CHECK(timeline.begin_iteration() && timeline.mark("A", a) && timeline.mark("B", b));
+    CHECK(timeline.mark("C", c) && !timeline.mark("D", c));
+    CHECK(timeline.size() == 1 && timeline.dropped() == 7);
+    CHECK(timeline.begin_iteration() && timeline.begin_iteration());
+    CHECK(timeline.mark("A", TimePoint(top - 1)) && timeline.mark("B", TimePoint(top)));
+    CHECK(timeline.mark("C", TimePoint(top)) && timeline.end_iteration());
+    CHECK(!timeline.begin_iteration() && timeline.size() == 2 && timeline.dropped() == 9);
+    CHECK(timeline.duration(1, 0, 2).ticks() == 1 && timeline.duration(1, 1, 2).valid());
+    CHECK(!timeline.save("", conv));
+    timeline.reset();
+    CHECK(timeline.size() == 0 && timeline.dropped() == 0 && !timeline.point(0, 0));
+    CHECK(timeline.begin_iteration() && timeline.mark("X") && timeline.mark("Y"));
+    CHECK(timeline.mark("Z") && timeline.end_iteration());
     return 0;
 }

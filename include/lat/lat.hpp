@@ -7,6 +7,7 @@
 #include "overhead.hpp"
 #include "report.hpp"
 #include "measurements.hpp"
+#include "timeline.hpp"
 #include "scope.hpp"
 #include "bench.hpp"
 #include "rate.hpp"
