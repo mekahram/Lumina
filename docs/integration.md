@@ -301,6 +301,7 @@ cmake --install build-vx --prefix /path/to/vx-sysroot
     gibi bir kontrolü kalibrasyondan önce yap. [CPU sabitleme](architecture.md#cpu-sabitleme)
     ayarı task çalıştığı sürece geçerlidir.
 - **Mod B (`src/instrument.cpp`):**
+  - Araç zinciri `CMAKE_SYSTEM_NAME` değerini `VxWorks` olarak ayarladığında `lat::instrument`, `CMAKE_DL_LIBS` içindeki kütüphaneleri uygulamaya veya kurulu CMake paketine eklemez.
   - DKM'de `<symLib.h>` + `<sysSymTbl.h>` algılanır ve `symFind(sysSymTbl, &desc)` ile sembol isimleri çözülür.
   - Dinamik RTP'de `<dlfcn.h>` (`dladdr`), statik RTP / sembolsüz hedeflerde ham adres (`?? 0x...`) basılır ve [çevrimdışı çözülebilir](#çevrimdışı-sembol-çözümleme).
 - **Saat ve RTOS Notu:**

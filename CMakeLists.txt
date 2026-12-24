@@ -65,7 +65,10 @@ if(LAT_BUILD_INSTRUMENT)
     LAT_HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/lat"
     LAT_REPORT_FILTER "${CMAKE_CURRENT_SOURCE_DIR}/cmake/latReportFilter.cpp.in"
   )
-  target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
+  target_link_libraries(lat_instrument PUBLIC lat)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "VxWorks" AND CMAKE_DL_LIBS)
+    target_link_libraries(lat_instrument PUBLIC ${CMAKE_DL_LIBS})
+  endif()
 
   if(LAT_BUILD_TRACE)
     target_link_libraries(lat_instrument PRIVATE lat_trace)
