@@ -164,7 +164,17 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
         }
         f << "},\n      \"buckets\": [";
         detail::write_buckets(f, h, conv, ov);
-        f << "]\n    }";
+        f << ']';
+        if (!e.samples.empty()) {
+            f << ",\n      \"samples_ns\": [";
+            const char* separator = "";
+            for (auto ticks : e.samples) {
+                f << separator << detail::fixed_ns(ticks, conv, ov);
+                separator = ", ";
+            }
+            f << ']';
+        }
+        f << "\n    }";
     }
     f << "\n  ]\n}\n";
     f.close();

@@ -4,7 +4,7 @@
 
 Lumina, C++17 uygulamalarında fonksiyonların ne kadar sürdüğünü, gecikmenin ne zaman yükseldiğini ve hangi iş parçacığının kilit beklediğini gösterir. CMake paketinin adı `lat`. İngilizce HTML raporlarını çevrimdışı açabilirsin.
 
-[Hızlı başlangıç](#mod-b-ile-hızlı-başlangıç) · [Flame graph](#flame-graph) · [Kaynak kod](#fonksiyondan-kaynak-satırına-git) · [CMake](#cmake-bağlantısı) · [Mikrobenchmark](#mikrobenchmark-ve-zaman-serisi) · [Kurulum](#kurulum-ve-doğrulama)
+[Hızlı başlangıç](#mod-b-ile-hızlı-başlangıç) · [Zaman noktaları](#zaman-noktaları-ve-iterasyonlar) · [Flame graph](#flame-graph) · [Kaynak kod](#fonksiyondan-kaynak-satırına-git) · [CMake](#cmake-bağlantısı) · [Mikrobenchmark](#mikrobenchmark-ve-zaman-serisi) · [Kurulum](#kurulum-ve-doğrulama)
 
 ![Primary üzerinde sekiz uzun günlük yazma çağrısı, Secondary üzerinde aynı anlarda sekiz kilit beklemesi](docs/images/lock-timeline.svg)
 
@@ -16,6 +16,7 @@ Zaman çizelgesi, çağrı ağacı, kaynak kod ve p99 karşılaştırması örne
 
 | Ne ölçmek istiyorsun? | CMake bağlantısı | Sonuç |
 |---|---|---|
+| Sakladığım zaman noktaları arasındaki süreler ve ardışık iterasyonlar | `lat::lat` | `lat::now()`, `Measurements` ve [timepoint_demo](examples/timepoint_demo.cpp) |
 | Seçtiğim bloklar veya bir mikrobenchmark | `lat::lat` | Mod A, `LAT_SCOPE`, `lat::Bench`, histogram ve zaman serisi |
 | Kod değiştirmeden fonksiyonların maliyeti | `lat_enable_instrumentation(app)` | Klasik Mod B, kapanışta tablo ve isteğe bağlı JSON, CSV, folded |
 | Belirli bir zaman aralığındaki otomatik çağrılar | `lat_enable_instrumentation(app)` ve `lat::trace` | Oturumlu Mod B, zaman çizelgesi, çağrı ağacı, iş parçacığı ve CPU analizi |
@@ -281,6 +282,74 @@ ardından `Remove-Item Env:LAT_PIN_CPU` ile ayarı kaldırabilirsin.
 `current` her iş parçacığını ilk ölçümde çalıştığı CPU'ya sabitlemeyi dener.
 İş parçacıklarına farklı CPU atamak için her çalışanın başında
 `lat::pin_to_cpu(id)` çağır. [Platform davranışı ve sınırlar](docs/architecture.md#cpu-sabitleme).
+
+## Zaman noktaları ve iterasyonlar
+
+[`timepoint_demo`](examples/timepoint_demo.cpp) 4.096 paketin her birinde dört zaman noktası saklar. Döngü bittikten sonra aynı noktalardan çözümleme, risk kontrolü, yayınlama ve toplam işlem sürelerini çıkarır. Ardışık paket başlangıçlarını karşılaştırarak **4.095 tam iterasyon aralığı** hesaplar.
+
+```sh
+cmake -S . -B build/timing -DCMAKE_BUILD_TYPE=Release -DLAT_BUILD_EXAMPLES=ON
+cmake --build build/timing --target timepoint_demo -j
+(cd build/timing && ./timepoint_demo)
+python3 tools/plot_profile.py build/timing/timings.json -o build/timing/timings.html
+```
+
+`build/timing/timings.html` dosyasını aç. **Iterations** sekmesinden **Risk check** seç. Her 128. pakette daha uzun bir kontrol çalışır. İşaretçiyi çizgi üzerinde gezdirerek süreleri oku. **Previous** ve **Next** ile 256 ölçümlük sayfalar arasında geçebilirsin. Her sayfada kırmızı nokta o sayfanın en yüksek değerini gösterir.
+
+![İlk 256 pakette 128 ve 256 numaralı uzun kontroller ile 213. paketteki ek gecikme](docs/images/iterations.svg)
+
+Bu koşuda en uzun kontrol 213. pakette gerçekleşti. Bu ek gecikmenin nedenini tek başına süre grafiğinden belirleyemeyiz. Aynı sayfada **Packet** ve **Start to start** ölçümlerini seçerek gecikmenin toplam süreyi ve sonraki paketin başlangıcını nasıl etkilediğini incele.
+
+| Çıktı | İçeriği |
+|---|---|
+| `points.csv` | Ham 64 bit sayaçlar, saat adı ve `ticks_per_ns`. İki sayacın tam sayı farkını alıp bu orana bölerek nanosaniyeyi bulabilirsin. |
+| `timings.csv` | Her ölçümün çağrı sayısı, toplamı, ortalaması, en düşük ve en yüksek süresi ile yüzdelikleri |
+| `timings.json` | Histogramlar ve saklanan sürelerin kayıt sırasını koruyan `samples_ns` dizileri |
+
+### Kendi kodunda kullan
+
+`lat::lat` hedefine bağlanıp `#include <lat/lat.hpp>` ekle. [Zaman noktaları](include/lat/timepoint.hpp) ve [ölçüm araçları](include/lat/measurements.hpp) Mod A ve Mod B ile kullanılabilir. Manuel ölçümleri `save()` ile ayrıca kaydet. Mod B kancalarının çalıştığı aralıklar kancaların maliyetini de içerir.
+
+```cpp
+const auto& conv = lat::time_converter();
+lat::Measurements work("Processing", 1000);
+lat::Stopwatch timer("Iteration", 1000);
+timer.start();
+for (int i = 0; i < 1000; ++i) {
+    const lat::TimePoint begin = lat::now();
+    process_packet();
+    const auto end = lat::now();
+    const lat::Duration duration = end - begin;
+    if (!work.record(duration) || !timer.lap(end).valid()) return 1;
+}
+timer.stop();
+lat::print_header();
+work.report();
+timer.report();
+const auto p99 = work.summary(conv).p99_ns;
+std::printf("Processing p99 = %.2f ns\n", p99);
+if (!lat::save_measurements("run.json", {&work, &timer.laps()})) return 1;
+```
+
+`work` yalnızca `begin` ile `end` arasını ölçer. İlk tur `timer.start()` ile başlar, sonraki turlar bir önceki `end` noktasından itibaren geçen süreyi içerir. `timer.stop()` toplam süreyi sabitler. Yalnızca `lap()` çağrıları histograma örnek ekler. Yeni `start()` eski turları temizler.
+
+```cpp
+lat::Checkpoints<3> stages;
+stages.mark("Received");
+decode();
+stages.mark("Decoded");
+publish();
+stages.mark("Published");
+stages.report();
+
+const auto publish_ns = stages.previous(2).ns();
+const auto packet_us = stages.total(2).us();
+```
+
+- **Ham zaman noktası.** `lat::now()` 8 baytlık bir `TimePoint` döndürür. `point.ticks()` değerini saklayıp `lat::TimePoint(raw)` ile geri yükleyebilirsin. Aynı sayaç ve zaman tabanındaki noktaları karşılaştır. Bunlar takvim zamanı değildir. Kaydedilmiş bir ölçümün dönüşümünde o kaydın `lat::TickConverter(ticks_per_ns)` değerini kullan.
+- **Süre.** `Duration` için `ticks()`, `ns()`, `us()` ve `ms()` kullanılabilir. Varsayılan dönüşüm ilk kullanımda bir kez kalibre edilir. Gerçek zamanlı döngüden önce `lat::time_converter()` çağır. Saat okuma maliyeti otomatik düşülmez. Ters sıralı noktalar geçersiz süre üretir. `valid()` ile kontrol et. Sıfır süre geçerlidir.
+- **Bellek.** `Measurements("Work")` tüm örnekleri histogramda sayar. `Measurements("Work", 1000)` ayrıca ilk 1.000 süreyi saklar ve HTML’de **Iterations** sekmesini açar. `record(start, end)` veya `record(duration)` geçersiz süreyi reddeder. `sample(i)` ve `retained()` ile geçmişi okuyabilir, `save("work.json")` ile tek seriyi yazabilirsin. `reset()` kapasiteyi korur.
+- **Aşama ve iş parçacığı sınırları.** `Checkpoints<N>` sabit kapasitelidir. `mark(name, point)` önceden alınmış bir noktayı da kabul eder. Kapasite dolduğunda veya zaman geriye gittiğinde `false` döner. Adlar için ömrü yeterli metinler kullan. Her çalışan için ayrı nesneler oluştur. Her `Measurements` ve `Stopwatch` yaklaşık 58 KiB histogram içerir. Küçük görev yığınlarında örnekteki gibi depolamayı önceden ayır. Kayıt sırasında ek bellek ayrılmaz. Dosya yazma ve raporlamayı ölçüm döngüsü dışında yap.
 
 ## Mikrobenchmark ve zaman serisi
 

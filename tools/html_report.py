@@ -390,6 +390,7 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="percentile">Percentiles</button>
     <button class="tab" data-tab="hist">Histogram</button>
+    <button class="tab" data-tab="iterations" id="iterationsTab" style="display:none">Iterations</button>
     <button class="tab" data-tab="summary">Ranges</button>
     <button class="tab" data-tab="breakdown">Bottlenecks</button>
     <button class="tab" data-tab="diff" id="diffTabBtn" style="display:none">Compare runs</button>
@@ -417,6 +418,21 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
       </div>
     </div>
     <div class="chart-box"><svg class="chart" id="svgPercentile" viewBox="0 0 1100 480"></svg></div>
+  </section>
+
+  <section class="panel" id="panel-iterations">
+    <div class="panel-head">
+      <div>
+        <h2>Latency by iteration</h2>
+        <p class="panel-desc" id="iterationRange" aria-live="polite"></p>
+      </div>
+      <div class="controls">
+        <label>Measurement <select id="iterationSelect"></select></label>
+        <button class="btn" id="iterationPrev">Previous</button>
+        <button class="btn" id="iterationNext">Next</button>
+      </div>
+    </div>
+    <div class="chart-box"><svg class="chart" id="svgIterations" viewBox="0 0 1100 380"></svg></div>
   </section>
 
   <section class="panel" id="panel-hist">
@@ -1202,6 +1218,76 @@ function renderTable() {
   tbl.appendChild(tbody);
 }
 
+function setupIterations() {
+  const series = SERIES.filter(s => Array.isArray(s.entry.samples_ns) && s.entry.samples_ns.length);
+  if (!series.length) return;
+  document.getElementById("iterationsTab").style.display = "";
+  const select = document.getElementById("iterationSelect");
+  const prev = document.getElementById("iterationPrev"), next = document.getElementById("iterationNext");
+  const svg = document.getElementById("svgIterations");
+  for (const s of series) {
+    const option = document.createElement("option");
+    option.textContent = s.label;
+    select.appendChild(option);
+  }
+  const page = 256;
+  let start = 0;
+  function draw() {
+    const s = series[select.selectedIndex];
+    const all = s.entry.samples_ns;
+    start = Math.min(start, Math.floor((all.length - 1) / page) * page);
+    const values = all.slice(start, start + page);
+    prev.disabled = start === 0;
+    next.disabled = start + page >= all.length;
+    const range = fmtInt(start + 1) + "–" + fmtInt(start + values.length);
+    document.getElementById("iterationRange").textContent = "Iterations " + range +
+      " · Retained " + fmtInt(all.length) + " of " + fmtInt(s.entry.calls) + " samples";
+    svg.innerHTML = "";
+    const left = 108, width = 944, bottom = 328;
+    const scale = axis(0, Math.max(...values), false);
+    const x = i => left + width * (values.length === 1 ? 0.5 : i / (values.length - 1));
+    const y = v => bottom - 304 * scale.scale(v);
+    const label = (px, py, text, anchor) => svg.appendChild(el("text",
+      {x:px, y:py, fill:"#a6b5cc", "font-size":13, "text-anchor":anchor}, text));
+    for (const v of scale.ticks) {
+      svg.appendChild(el("line", {x1:left, x2:left+width, y1:y(v), y2:y(v), stroke:"#263447"}));
+      label(left-12, y(v)+4, fmtNs(v), "end");
+    }
+    const stride = Math.max(1, Math.ceil(values.length / 8));
+    label(x(0), bottom+24, fmtInt(start+1), "middle");
+    for (let i = stride-1; i < values.length-1; i += stride) {
+      if (x(i)-x(0) >= 80 && x(values.length-1)-x(i) >= 80)
+        label(x(i), bottom+24, fmtInt(start+i+1), "middle");
+    }
+    if (values.length > 1) label(x(values.length-1), bottom+24, fmtInt(start+values.length), "middle");
+    const points = values.map((v,i) => x(i).toFixed(2) + "," + y(v).toFixed(2)).join(" ");
+    svg.appendChild(el("polyline", {points, fill:"none", stroke:"#448aff", "stroke-width":2}));
+    const peak = values.indexOf(Math.max(...values));
+    svg.appendChild(el("circle", {cx:x(peak), cy:y(values[peak]), r:4, fill:"#ff5362"}));
+    const side = peak < values.length / 2 ? 1 : -1;
+    label(x(peak)+side*10, y(values[peak])-9, "#" + fmtInt(start+peak+1) + " · " +
+      fmtNs(values[peak]), side > 0 ? "start" : "end");
+    const cursor = el("circle", {r:4, fill:"#e8eef8", opacity:0});
+    svg.appendChild(cursor);
+    const overlay = el("rect", {x:left, y:0, width, height:bottom, fill:"transparent"});
+    overlay.addEventListener("mousemove", ev => {
+      const rect = overlay.getBoundingClientRect();
+      const fraction = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const i = Math.round(fraction * (values.length - 1));
+      cursor.setAttribute("cx", x(i));
+      cursor.setAttribute("cy", y(values[i]));
+      cursor.setAttribute("opacity", 1);
+      showTooltip(ev, "Iteration " + fmtInt(start+i+1), [[s.label, fmtNs(values[i])]]);
+    });
+    overlay.addEventListener("mouseleave", () => { cursor.setAttribute("opacity", 0); hideTooltip(); });
+    svg.appendChild(overlay);
+  }
+  select.onchange = draw;
+  prev.onclick = () => { start -= page; draw(); };
+  next.onclick = () => { start += page; draw(); };
+  draw();
+}
+
 function renderAllCharts() {
   renderPercentile();
   renderHist();
@@ -1212,6 +1298,7 @@ function renderAllCharts() {
 
 renderHeader();
 renderLegend();
+setupIterations();
 
 const histSel = document.getElementById("histSelect");
 SERIES.forEach((s) => {
@@ -1238,7 +1325,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById("seriesTools").hidden = ["hist", "diff"].includes(btn.dataset.tab);
+    document.getElementById("seriesTools").hidden = ["hist", "iterations", "diff"].includes(btn.dataset.tab);
     document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
   };
 });
