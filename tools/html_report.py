@@ -673,18 +673,21 @@ function renderPercentile() {
     const total = buckets.reduce((a, b) => a + b[1], 0);
     let seen = 0;
     const pts = [];
-    for (const [upper, count] of buckets) {
-      if (!count) continue;
-      seen += count;
-      let p = seen / total;
-      const rawP = p * 100;
-      if (p >= 1.0) p = 1.0 - 1.0 / (total * 10);
-      const x = 1.0 / (1.0 - p);
-      const y = Math.max(upper, 0.1);
+    function point(x, upper) {
+      const y = logY ? Math.max(upper, 0.1) : upper;
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
-      pts.push({ x, y, rawP, upper, count, seen, total });
+      pts.push({ x, y, upper });
+    }
+    for (const [bound, count] of buckets) {
+      if (!count) continue;
+      const upper = Math.min(bound, s.entry.max_ns ?? bound);
+      // Match percentile_curve on the log-tail axis. Bucket ends can skip p0 and p50.
+      if (seen === 0) point(1, s.entry.min_ns ?? upper);
+      if (2 * seen < total && total < 2 * (seen + count)) point(2, upper);
+      seen += count;
+      point(seen < total ? total / (total - seen) : total * 10, upper);
     }
     return { s, pts };
   });
@@ -696,11 +699,14 @@ function renderPercentile() {
   const yScale = y => pad.t + ph * (1 - yAxis.scale(y));
 
   // X grid & ticks
-  for (let k = 0; k <= maxPowX; ++k) {
-    const x = xScale(Math.pow(10, k));
+  function tick(x, lbl) {
     svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
-    const lbl = k === 0 ? "0%" : k === 1 ? "90%" : k === 2 ? "99%" : "99." + "9".repeat(k - 2) + "%";
     svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, lbl));
+  }
+  tick(xScale(1), "0%");
+  if (xScale(2) - pad.l >= 30) tick(xScale(2), "50%");
+  for (let k = 1; k <= maxPowX; ++k) {
+    tick(xScale(10 ** k), k === 1 ? "90%" : k === 2 ? "99%" : "99." + "9".repeat(k - 2) + "%");
   }
   svg.appendChild(el("text", { x: pad.l + pw / 2, y: H - 8, fill: "#a6b5cc", "font-size": 12, "text-anchor": "middle" }, "Percentile (log tail scale)"));
 
@@ -716,11 +722,7 @@ function renderPercentile() {
   curves.forEach(({ s, pts }) => {
     const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xScale(p.x).toFixed(1)},${yScale(p.y).toFixed(1)}`).join(" ");
     const attrs = { "data-series": s.idx, fill: "none", stroke: s.color, "stroke-width": 2.2 };
-    if (pts.length === 1) {
-      svg.appendChild(el("circle", { ...attrs, cx:xScale(pts[0].x), cy:yScale(pts[0].y), r:4 }));
-    } else {
-      svg.appendChild(el("path", { ...attrs, d }));
-    }
+    svg.appendChild(el("path", { ...attrs, d }));
   });
 
   // Interactive crosshair

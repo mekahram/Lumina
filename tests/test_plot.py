@@ -148,16 +148,65 @@ assert.equal(view.root.children[0].children[0].total, 5000);
     subprocess.run([node, "-"], input=script, text=True, check=True)
 
 
-def main():
-    test_flame_filters()
-    # 1) percentile_curve: boş / sıfır koruması ve monoton x
-    assert plot_profile.percentile_curve([[100, 1], [110, 0]])[1] == [100]
-    assert plot_profile._short("same_prefix_" * 5 + "tail").endswith("tail")
+def test_percentile_curves():
+    # On the log-tail axis p0 is x=1 and p50 is x=2.
     assert plot_profile.percentile_curve([]) == ([], [])
     assert plot_profile.percentile_curve([[0.0, 0]]) == ([], [])
-    xs, ys = plot_profile.percentile_curve([[100.0, 90], [200.0, 9], [500.0, 1]])
-    assert len(xs) == 3 and xs[0] < xs[1] < xs[2]
-    assert ys == [100.0, 200.0, 500.0]
+    assert plot_profile.percentile_curve([[10, 0], [100, 1], [110, 0]]) == (
+        [1, 2, 10], [100, 100, 100])
+    xs, ys = plot_profile.percentile_curve([[100, 90], [200, 9], [500, 1]], min_ns=80)
+    assert xs == [1, 2, 10, 100, 1000]
+    assert ys == [80, 100, 100, 200, 500]
+    xs, ys = plot_profile.percentile_curve([[100, 50], [200, 50]])
+    assert xs == [1, 2, 1000] and ys == [100, 100, 200]
+    xs, ys = plot_profile.percentile_curve([[0, 2], [20, 6], [50, 2]], min_ns=0)
+    assert xs == [1, 1.25, 2, 5, 100] and ys == [0.1, 0.1, 20, 20, 50]
+    assert plot_profile.percentile_curve([[127, 1]], min_ns=120, max_ns=120)[1] == [120] * 3
+
+
+def test_percentile_svg(html):
+    """Check the actual SVG paths emitted by the standalone HTML report."""
+    node = shutil.which("node")
+    if not node:
+        return
+    render = html[html.index("function renderPercentile()"):html.index("// --- 2) Histogram")]
+    script = html_report._AXIS_JS + render + r"""
+const assert = require("assert").strict;
+const ranked = [
+  {entry: {min_ns: 80, buckets: [[100, 50], [120, 50]]}},
+  {entry: {min_ns: 90, buckets: [[0, 0], [100, 90], [120, 10]]}},
+  {entry: {min_ns: 120, max_ns: 120, buckets: [[127, 1]]}},
+  {entry: {min_ns: 0, buckets: [[0, 0]]}}
+];
+const el = (tag, attrs, text) => ({tag, ...attrs, text, addEventListener() {}});
+for (const checked of [false, true]) {
+  const paths = [];
+  const ticks = {};
+  global.document = {getElementById: () => ({
+    checked, appendChild(n) {
+      if (n.tag === "path") paths.push(n.d);
+      if (n.tag === "text") ticks[n.text] = n.x;
+    }
+  })};
+  renderPercentile();
+  assert.equal(paths.length, 3);
+  for (const d of paths) {
+    const [start, median] = d.split(" ");
+    assert(start.startsWith("M" + ticks["0%"].toFixed(1) + ","));
+    assert(median.startsWith("L" + ticks["50%"].toFixed(1) + ","));
+    assert(!/NaN|Infinity/.test(d));
+  }
+  const heights = paths[2].split(" ").map(point => point.split(",")[1]);
+  assert.equal(new Set(heights).size, 1);
+}
+"""
+    subprocess.run([node, "-"], input=script, text=True, check=True)
+
+
+def main():
+    test_flame_filters()
+    test_percentile_curves()
+    assert plot_profile._short("same_prefix_" * 5 + "tail").endswith("tail")
 
     boundary = [[10, 999], [100, 1]]
     assert plot_profile.bucket_percentile(boundary, 99.9) == 10
@@ -194,6 +243,7 @@ def main():
         )
         assert "Wrote (HTML)" in res.stdout
         html = out_html.read_text(encoding="utf-8")
+        test_percentile_svg(html)
         assert '<html lang="en">' in html and "Latency by percentile" in html
         assert 'id="search"' in html and "Top 6 by total time" in html
         assert "<!DOCTYPE html>" in html
