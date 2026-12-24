@@ -65,7 +65,10 @@ if(LAT_BUILD_INSTRUMENT)
     LAT_HEADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/lat"
     LAT_REPORT_FILTER "${CMAKE_CURRENT_SOURCE_DIR}/cmake/latReportFilter.cpp.in"
   )
-  target_link_libraries(lat_instrument PUBLIC lat ${CMAKE_DL_LIBS})
+  target_link_libraries(lat_instrument PUBLIC lat)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "VxWorks" AND CMAKE_DL_LIBS)
+    target_link_libraries(lat_instrument PUBLIC ${CMAKE_DL_LIBS})
+  endif()
 
   if(LAT_BUILD_TRACE)
     target_link_libraries(lat_instrument PRIVATE lat_trace)
@@ -107,6 +110,7 @@ if(LAT_INSTALL)
     tools/serve_profile.py
     tools/sample_profile.py
     tools/trace.html
+    tools/timeline.html
     tools/source_view.js
     DESTINATION ${LAT_INSTALL_TOOLSDIR}
   )
@@ -137,7 +141,7 @@ endif()
 
 # --- Örnekler -------------------------------------------------------------
 if(LAT_BUILD_EXAMPLES)
-  foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo timeseries_demo)
+  foreach(ex clock_demo histogram_demo overhead_demo bench_demo co_demo batch_demo timeseries_demo timepoint_demo)
     add_executable(${ex} examples/${ex}.cpp)
     target_link_libraries(${ex} PRIVATE lat)
   endforeach()
@@ -165,17 +169,18 @@ endif()
 # --- Testler --------------------------------------------------------------
 if(LAT_BUILD_TESTS)
   enable_testing()
-  foreach(t clock cpu histogram overhead scope export bench rate timeseries)
+  foreach(t clock cpu histogram overhead scope export bench rate timeseries timepoint)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE lat)
     add_test(NAME ${t} COMMAND test_${t})
   endforeach()
 
-  # Clock testinin chrono arka ucuyla çalışan kopyası (yedek yol da test edilsin).
-  add_executable(test_clock_chrono tests/test_clock.cpp)
-  target_link_libraries(test_clock_chrono PRIVATE lat)
-  target_compile_definitions(test_clock_chrono PRIVATE LAT_FORCE_CHRONO)
-  add_test(NAME clock_chrono COMMAND test_clock_chrono)
+  foreach(t clock timepoint)
+    add_executable(test_${t}_chrono tests/test_${t}.cpp)
+    target_link_libraries(test_${t}_chrono PRIVATE lat)
+    target_compile_definitions(test_${t}_chrono PRIVATE LAT_FORCE_CHRONO)
+    add_test(NAME ${t}_chrono COMMAND test_${t}_chrono)
+  endforeach()
 
   if(TARGET mode_b_demo)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mode-b-output")
@@ -230,6 +235,10 @@ if(LAT_BUILD_TESTS)
   # Görselleştirme / HTML rapor betiği testi (Python varsa, matplotlib gerektirmez).
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
+    if(TARGET timepoint_demo)
+      add_test(NAME timepoint_reports COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_timepoint_reports.py" "$<TARGET_FILE:timepoint_demo>")
+    endif()
     if(TARGET mode_b_demo)
       add_test(NAME mode_b_capture COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mode_b_demo.py"

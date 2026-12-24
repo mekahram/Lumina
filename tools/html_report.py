@@ -1,5 +1,6 @@
 """Offline performance reports with embedded SVG charts and data."""
 import json
+import math
 from pathlib import Path
 
 
@@ -29,6 +30,32 @@ def build_html_report(datasets: list, title: str = "lat Performance Report") -> 
 def write_html_report(datasets: list, output_path: str, title: str = "lat Performance Report") -> None:
     html = build_html_report(datasets, title=title)
     Path(output_path).write_text(html, encoding="utf-8")
+
+
+def write_timeline_html(doc: dict, output_path: str, title: str = "TimePoint Correlation") -> None:
+    """Validate raw integer timestamps before embedding them in a portable report."""
+    names, rows, rate = doc.get("names"), doc.get("ticks"), doc.get("ticks_per_ns")
+    if doc.get("mode") != "timeline" or doc.get("version") != 1:
+        raise ValueError("Expected a version 1 timeline")
+    if (not isinstance(names, list) or len(names) < 2 or
+            not all(isinstance(n, str) and n for n in names) or len(set(names)) != len(names)):
+        raise ValueError("Expected at least two distinct checkpoint names")
+    if type(rate) not in (int, float) or not 0 < rate <= 1e308 or not math.isfinite((2**64 - 1) / rate):
+        raise ValueError("Invalid timeline ticks_per_ns")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("No complete iterations")
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, list) or len(row) != len(names):
+            raise ValueError(f"Incomplete iteration {i}")
+        previous = 0
+        for value in row:
+            if not (isinstance(value, str) and value.isascii() and value.isdecimal()
+                    and len(value) <= 20 and previous <= int(value) < 2**64):
+                raise ValueError(f"Invalid or decreasing tick in iteration {i}")
+            previous = int(value)
+    template = Path(__file__).with_name("timeline.html").read_text(encoding="utf-8")
+    data = json.dumps(dict(doc, title=title), allow_nan=False).replace("<", r"\u003c")
+    Path(output_path).write_text(template.replace("__TIMELINE__", data), encoding="utf-8")
 
 
 def build_timeseries_html(ts_data: dict, title: str = "lat Time Series & Heatmap") -> str:
@@ -390,6 +417,7 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
   <nav class="tabs" id="tabs">
     <button class="tab active" data-tab="percentile">Percentiles</button>
     <button class="tab" data-tab="hist">Histogram</button>
+    <button class="tab" data-tab="iterations" id="iterationsTab" style="display:none">Iterations</button>
     <button class="tab" data-tab="summary">Ranges</button>
     <button class="tab" data-tab="breakdown">Bottlenecks</button>
     <button class="tab" data-tab="diff" id="diffTabBtn" style="display:none">Compare runs</button>
@@ -417,6 +445,21 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
       </div>
     </div>
     <div class="chart-box"><svg class="chart" id="svgPercentile" viewBox="0 0 1100 480"></svg></div>
+  </section>
+
+  <section class="panel" id="panel-iterations">
+    <div class="panel-head">
+      <div>
+        <h2>Latency by iteration</h2>
+        <p class="panel-desc" id="iterationRange" aria-live="polite"></p>
+      </div>
+      <div class="controls">
+        <label>Measurement <select id="iterationSelect"></select></label>
+        <button class="btn" id="iterationPrev">Previous</button>
+        <button class="btn" id="iterationNext">Next</button>
+      </div>
+    </div>
+    <div class="chart-box"><svg class="chart" id="svgIterations" viewBox="0 0 1100 380"></svg></div>
   </section>
 
   <section class="panel" id="panel-hist">
@@ -673,18 +716,21 @@ function renderPercentile() {
     const total = buckets.reduce((a, b) => a + b[1], 0);
     let seen = 0;
     const pts = [];
-    for (const [upper, count] of buckets) {
-      if (!count) continue;
-      seen += count;
-      let p = seen / total;
-      const rawP = p * 100;
-      if (p >= 1.0) p = 1.0 - 1.0 / (total * 10);
-      const x = 1.0 / (1.0 - p);
-      const y = Math.max(upper, 0.1);
+    function point(x, upper) {
+      const y = logY ? Math.max(upper, 0.1) : upper;
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
-      pts.push({ x, y, rawP, upper, count, seen, total });
+      pts.push({ x, y, upper });
+    }
+    for (const [bound, count] of buckets) {
+      if (!count) continue;
+      const upper = Math.min(bound, s.entry.max_ns ?? bound);
+      // Match percentile_curve on the log-tail axis. Bucket ends can skip p0 and p50.
+      if (seen === 0) point(1, s.entry.min_ns ?? upper);
+      if (2 * seen < total && total < 2 * (seen + count)) point(2, upper);
+      seen += count;
+      point(seen < total ? total / (total - seen) : total * 10, upper);
     }
     return { s, pts };
   });
@@ -696,11 +742,14 @@ function renderPercentile() {
   const yScale = y => pad.t + ph * (1 - yAxis.scale(y));
 
   // X grid & ticks
-  for (let k = 0; k <= maxPowX; ++k) {
-    const x = xScale(Math.pow(10, k));
+  function tick(x, lbl) {
     svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
-    const lbl = k === 0 ? "0%" : k === 1 ? "90%" : k === 2 ? "99%" : "99." + "9".repeat(k - 2) + "%";
     svg.appendChild(el("text", { x, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, lbl));
+  }
+  tick(xScale(1), "0%");
+  if (xScale(2) - pad.l >= 30) tick(xScale(2), "50%");
+  for (let k = 1; k <= maxPowX; ++k) {
+    tick(xScale(10 ** k), k === 1 ? "90%" : k === 2 ? "99%" : "99." + "9".repeat(k - 2) + "%");
   }
   svg.appendChild(el("text", { x: pad.l + pw / 2, y: H - 8, fill: "#a6b5cc", "font-size": 12, "text-anchor": "middle" }, "Percentile (log tail scale)"));
 
@@ -716,11 +765,7 @@ function renderPercentile() {
   curves.forEach(({ s, pts }) => {
     const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xScale(p.x).toFixed(1)},${yScale(p.y).toFixed(1)}`).join(" ");
     const attrs = { "data-series": s.idx, fill: "none", stroke: s.color, "stroke-width": 2.2 };
-    if (pts.length === 1) {
-      svg.appendChild(el("circle", { ...attrs, cx:xScale(pts[0].x), cy:yScale(pts[0].y), r:4 }));
-    } else {
-      svg.appendChild(el("path", { ...attrs, d }));
-    }
+    svg.appendChild(el("path", { ...attrs, d }));
   });
 
   // Interactive crosshair
@@ -1200,6 +1245,76 @@ function renderTable() {
   tbl.appendChild(tbody);
 }
 
+function setupIterations() {
+  const series = SERIES.filter(s => Array.isArray(s.entry.samples_ns) && s.entry.samples_ns.length);
+  if (!series.length) return;
+  document.getElementById("iterationsTab").style.display = "";
+  const select = document.getElementById("iterationSelect");
+  const prev = document.getElementById("iterationPrev"), next = document.getElementById("iterationNext");
+  const svg = document.getElementById("svgIterations");
+  for (const s of series) {
+    const option = document.createElement("option");
+    option.textContent = s.label;
+    select.appendChild(option);
+  }
+  const page = 256;
+  let start = 0;
+  function draw() {
+    const s = series[select.selectedIndex];
+    const all = s.entry.samples_ns;
+    start = Math.min(start, Math.floor((all.length - 1) / page) * page);
+    const values = all.slice(start, start + page);
+    prev.disabled = start === 0;
+    next.disabled = start + page >= all.length;
+    const range = fmtInt(start + 1) + "–" + fmtInt(start + values.length);
+    document.getElementById("iterationRange").textContent = "Iterations " + range +
+      " · Retained " + fmtInt(all.length) + " of " + fmtInt(s.entry.calls) + " samples";
+    svg.innerHTML = "";
+    const left = 108, width = 944, bottom = 328;
+    const scale = axis(0, Math.max(...values), false);
+    const x = i => left + width * (values.length === 1 ? 0.5 : i / (values.length - 1));
+    const y = v => bottom - 304 * scale.scale(v);
+    const label = (px, py, text, anchor) => svg.appendChild(el("text",
+      {x:px, y:py, fill:"#a6b5cc", "font-size":13, "text-anchor":anchor}, text));
+    for (const v of scale.ticks) {
+      svg.appendChild(el("line", {x1:left, x2:left+width, y1:y(v), y2:y(v), stroke:"#263447"}));
+      label(left-12, y(v)+4, fmtNs(v), "end");
+    }
+    const stride = Math.max(1, Math.ceil(values.length / 8));
+    label(x(0), bottom+24, fmtInt(start+1), "middle");
+    for (let i = stride-1; i < values.length-1; i += stride) {
+      if (x(i)-x(0) >= 80 && x(values.length-1)-x(i) >= 80)
+        label(x(i), bottom+24, fmtInt(start+i+1), "middle");
+    }
+    if (values.length > 1) label(x(values.length-1), bottom+24, fmtInt(start+values.length), "middle");
+    const points = values.map((v,i) => x(i).toFixed(2) + "," + y(v).toFixed(2)).join(" ");
+    svg.appendChild(el("polyline", {points, fill:"none", stroke:"#448aff", "stroke-width":2}));
+    const peak = values.indexOf(Math.max(...values));
+    svg.appendChild(el("circle", {cx:x(peak), cy:y(values[peak]), r:4, fill:"#ff5362"}));
+    const side = peak < values.length / 2 ? 1 : -1;
+    label(x(peak)+side*10, y(values[peak])-9, "#" + fmtInt(start+peak+1) + " · " +
+      fmtNs(values[peak]), side > 0 ? "start" : "end");
+    const cursor = el("circle", {r:4, fill:"#e8eef8", opacity:0});
+    svg.appendChild(cursor);
+    const overlay = el("rect", {x:left, y:0, width, height:bottom, fill:"transparent"});
+    overlay.addEventListener("mousemove", ev => {
+      const rect = overlay.getBoundingClientRect();
+      const fraction = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const i = Math.round(fraction * (values.length - 1));
+      cursor.setAttribute("cx", x(i));
+      cursor.setAttribute("cy", y(values[i]));
+      cursor.setAttribute("opacity", 1);
+      showTooltip(ev, "Iteration " + fmtInt(start+i+1), [[s.label, fmtNs(values[i])]]);
+    });
+    overlay.addEventListener("mouseleave", () => { cursor.setAttribute("opacity", 0); hideTooltip(); });
+    svg.appendChild(overlay);
+  }
+  select.onchange = draw;
+  prev.onclick = () => { start -= page; draw(); };
+  next.onclick = () => { start += page; draw(); };
+  draw();
+}
+
 function renderAllCharts() {
   renderPercentile();
   renderHist();
@@ -1210,6 +1325,7 @@ function renderAllCharts() {
 
 renderHeader();
 renderLegend();
+setupIterations();
 
 const histSel = document.getElementById("histSelect");
 SERIES.forEach((s) => {
@@ -1236,7 +1352,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById("seriesTools").hidden = ["hist", "diff"].includes(btn.dataset.tab);
+    document.getElementById("seriesTools").hidden = ["hist", "iterations", "diff"].includes(btn.dataset.tab);
     document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
   };
 });

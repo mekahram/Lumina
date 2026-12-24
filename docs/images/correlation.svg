@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="370" viewBox="0 0 1100 370" font-family="Arial,Helvetica,sans-serif">
+<title>Latency matrix and slowest packet</title>
+<rect width="1100" height="370" fill="#09111e"/>
+<path d="M34 53l8-24h8l-8 24Z" fill="#ff606f"/><path d="M46 53l8-24h8l-8 24Z" fill="#338aff"/><path d="M58 53l8-24h8l-8 24Z" fill="#a6b8d0"/>
+<path d="M34 78H1066M706 99V342" stroke="#293b53"/>
+<text x="90" y="51" font-size="28" font-weight="700" fill="#e8f2ff" text-anchor="start">TimePoint Correlation</text>
+<text x="1066" y="47" font-size="16" font-weight="400" fill="#a6b8d0" text-anchor="end">PACKET REPLAY    /    4,096 ITERATIONS</text>
+<text x="34" y="120" font-size="20" font-weight="700" fill="#78baff" text-anchor="start">p99 latency</text>
+<text x="240" y="120" font-size="17" font-weight="400" fill="#a6b8d0" text-anchor="middle">Decoded</text>
+<text x="34" y="175" font-size="18" font-weight="400" fill="#e8f2ff" text-anchor="start">Received</text>
+<rect x="158" y="135" width="164" height="65" fill="#337bee" fill-opacity="0.218" rx="4"/>
+<text x="240" y="175" font-size="19" font-weight="600" fill="#e8f2ff" text-anchor="middle">375.00 ns</text>
+<rect x="331" y="135" width="164" height="65" fill="#337bee" fill-opacity="0.506" rx="4"/>
+<text x="413" y="175" font-size="19" font-weight="600" fill="#e8f2ff" text-anchor="middle">10.333 µs</text>
+<rect x="504" y="135" width="164" height="65" fill="#337bee" fill-opacity="0.850" rx="4"/>
+<text x="586" y="175" font-size="19" font-weight="600" fill="#e8f2ff" text-anchor="middle">39.875 µs</text>
+<text x="413" y="120" font-size="17" font-weight="400" fill="#a6b8d0" text-anchor="middle">Checked</text>
+<text x="34" y="249" font-size="18" font-weight="400" fill="#e8f2ff" text-anchor="start">Decoded</text>
+<rect x="331" y="209" width="164" height="65" fill="#337bee" fill-opacity="0.490" rx="4"/>
+<text x="413" y="249" font-size="19" font-weight="600" fill="#e8f2ff" text-anchor="middle">9.417 µs</text>
+<rect x="504" y="209" width="164" height="65" fill="#337bee" fill-opacity="0.505" rx="4"/>
+<text x="586" y="249" font-size="19" font-weight="600" fill="#e8f2ff" text-anchor="middle">10.250 µs</text>
+<text x="586" y="120" font-size="17" font-weight="400" fill="#a6b8d0" text-anchor="middle">Published</text>
+<text x="34" y="323" font-size="18" font-weight="400" fill="#e8f2ff" text-anchor="start">Checked</text>
+<rect x="504" y="283" width="164" height="65" fill="#337bee" fill-opacity="0.210" rx="4"/>
+<text x="586" y="323" font-size="19" font-weight="600" fill="#e8f2ff" text-anchor="middle">291.67 ns</text>
+<text x="739" y="120" font-size="20" font-weight="700" fill="#e8f2ff" text-anchor="start">Slowest packet   ·   #3708</text>
+<text x="739" y="167" font-size="16" font-weight="400" fill="#a6b8d0" text-anchor="start">Received → Decoded</text>
+<text x="1065" y="167" font-size="17" font-weight="600" fill="#e8f2ff" text-anchor="end">899.500 µs</text>
+<rect x="739" y="179" width="326" height="8" rx="4" fill="#203450"/><rect x="739" y="179" width="325.76" height="8" rx="4" fill="#ff6073"/>
+<text x="739" y="235" font-size="16" font-weight="400" fill="#a6b8d0" text-anchor="start">Decoded → Checked</text>
+<text x="1065" y="235" font-size="17" font-weight="600" fill="#e8f2ff" text-anchor="end">375.00 ns</text>
+<rect x="739" y="247" width="326" height="8" rx="4" fill="#203450"/><rect x="739" y="247" width="0.14" height="8" rx="4" fill="#ff6073"/>
+<text x="739" y="303" font-size="16" font-weight="400" fill="#a6b8d0" text-anchor="start">Checked → Published</text>
+<text x="1065" y="303" font-size="17" font-weight="600" fill="#e8f2ff" text-anchor="end">291.67 ns</text>
+<rect x="739" y="315" width="326" height="8" rx="4" fill="#203450"/><rect x="739" y="315" width="0.11" height="8" rx="4" fill="#ff6073"/>
+</svg>

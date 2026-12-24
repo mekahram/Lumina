@@ -15,6 +15,7 @@ namespace lat {
 struct ProfileEntry {
     std::string name;
     std::unique_ptr<Histogram<>> hist;
+    std::vector<ticks_t> samples{};
 };
 
 namespace detail {

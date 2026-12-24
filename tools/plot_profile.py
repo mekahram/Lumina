@@ -5,6 +5,7 @@ Examples:
   python3 tools/plot_profile.py run.json -o report.html
   python3 tools/plot_profile.py baseline.json candidate.json --kind diff -o diff.svg
   python3 tools/plot_profile.py timeseries.json --kind timeseries -o timeline.png
+  python3 tools/plot_profile.py timeline.json -o correlation.html
   python3 tools/plot_profile.py stacks.folded -o flame.svg
   python3 tools/plot_profile.py session.lat -e ./app --source-root . -o source.html
 
@@ -77,8 +78,8 @@ def flatten_entries(datasets: list) -> list:
     return out
 
 
-def percentile_curve(buckets):
-    """[[üst_sınır_ns, adet], ...] -> (x = 1/(1-p), y = ns) noktaları."""
+def percentile_curve(buckets, min_ns=None, max_ns=None):
+    """Return log-tail coordinates (1 / (1 - p), latency in ns)."""
     total = sum(c for _, c in buckets)
     if total == 0:
         return [], []
@@ -86,12 +87,18 @@ def percentile_curve(buckets):
     for upper, count in buckets:
         if not count:
             continue
+        if max_ns is not None:
+            upper = min(upper, max_ns)
+        if seen == 0:
+            xs.append(1.0)
+            ys.append(max(upper if min_ns is None else min_ns, 0.1))
+        # Include the median when it falls strictly inside this bucket.
+        if 2 * seen < total < 2 * (seen + count):
+            xs.append(2.0)
+            ys.append(max(upper, 0.1))
         seen += count
-        p = seen / total
-        if p >= 1.0:
-            # son kova: eğriyi max'ta bitir (sonsuz yerine son dokuzun bir adım ötesi)
-            p = 1.0 - 1.0 / (total * 10)
-        xs.append(1.0 / (1.0 - p))
+        # Keep the last point finite, one decade beyond the last sample rank.
+        xs.append(total / (total - seen) if seen < total else total * 10.0)
         ys.append(max(upper, 0.1))
     return xs, ys
 
@@ -203,12 +210,12 @@ def _draw_percentile(ax, items: list):
     plotted = 0
     for it in items:
         e = it["entry"]
-        xs, ys = percentile_curve(e.get("buckets", []))
+        xs, ys = percentile_curve(e.get("buckets", []), e.get("min_ns"), e.get("max_ns"))
         if not xs:
             continue
         max_x = max(max_x, xs[-1])
         ax.plot(xs, ys, label=_short(it["label"]), linewidth=1.7,
-                color=_COLORS[plotted % len(_COLORS)], marker="o" if len(xs) == 1 else None)
+                color=_COLORS[plotted % len(_COLORS)])
         plotted += 1
     if plotted == 0:
         raise SystemExit("error: no samples to plot")
@@ -220,8 +227,14 @@ def _draw_percentile(ax, items: list):
     def nines(k):
         return ["0", "90", "99"][k] if k < 3 else "99." + "9" * (k - 2)
 
+    labels = [nines(k) for k in range(len(ticks))]
+    # Leave room for both labels on narrow panels with a long tail.
+    decade_width_pt = ax.get_window_extent().width * 72 / ax.figure.dpi / (len(ticks) - 1)
+    if decade_width_pt * math.log10(2) >= 20:
+        ticks.insert(1, 2)
+        labels.insert(1, "50")
     ax.set_xticks(ticks)
-    ax.set_xticklabels([nines(k) for k in range(len(ticks))])
+    ax.set_xticklabels(labels)
     ax.set_xlabel("Percentile (%)")
     ax.set_ylabel("Latency (ns)")
     ax.set_title("Latency by percentile")
@@ -604,6 +617,20 @@ def main():
 
     # 2) mode="timeseries" JSON otomatik algılama
     first_doc = trace_report.read(args.files[0])
+    if first_doc.get("mode") == "timeline":
+        if len(args.files) != 1:
+            ap.error("Supply one timeline at a time")
+        out = (args.html or "timeline.html") if args.output == "latency.png" else args.output
+        if args.kind != "percentile" or not out.lower().endswith((".html", ".htm")):
+            ap.error("Timelines require HTML output")
+        if args.html and args.html != out:
+            ap.error("Supply a single HTML path for a timeline")
+        try:
+            html_report.write_timeline_html(first_doc, out, args.title or "TimePoint Correlation")
+        except ValueError as exc:
+            ap.error(str(exc))
+        print(f"Wrote (Timeline HTML): {out}")
+        return
     if first_doc.get("mode") == "trace":
         if len(args.files) != 1:
             ap.error("Supply one session at a time")

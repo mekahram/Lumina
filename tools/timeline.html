@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TimePoint Correlation · Lumina</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--muted:#a8bad3;--blue:#78baff;--red:#ff7183;--line:#293b53;--ink:#eef5ff}
+body{margin:0;background:#09111e;color:var(--ink);font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1420px;margin:auto;padding:32px clamp(14px,4vw,56px) 56px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.04em}
+h2{font-size:19px;font-weight:620;letter-spacing:-.02em}h3{font-size:16px}
+p,label,small,th{color:var(--muted)}small{font-size:12px}
+header,.row,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+.brand{color:var(--blue);font-weight:700;letter-spacing:.18em;font-size:12px}
+.brand::before{content:"";display:inline-block;width:6px;height:15px;margin:0 26px -2px 3px;background:#ff5167;box-shadow:9px 0 #338aff,18px 0 #99adc6;transform:skew(-18deg)}
+button,select,input{font:inherit;color:var(--ink);background:#13233a;border:1px solid #354c69;border-radius:5px;padding:7px 11px;max-width:100%}
+button,select{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+button:hover:not(:disabled),button[aria-pressed=true],:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+select{max-width:min(32vw,270px)}input{width:104px}
+section{border-top:1px solid var(--line);margin-top:22px;padding-top:18px;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));margin:20px 0 8px;background:#111e31;border-radius:6px;overflow:hidden}
+.stat{padding:13px 18px;border-left:1px solid var(--line)}
+.stat strong{display:block;font-size:19px;font-weight:580}
+.accent{color:var(--blue)}.hot{color:var(--red)}
+.split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(335px,1fr);gap:26px}
+.scroll{overflow:auto;max-height:395px;margin-top:12px}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right}
+th,td{padding:8px 10px;border-bottom:1px solid #20304a}
+th{font-weight:500;font-size:13px;background:#111e31;position:sticky;top:0;z-index:1}
+tr>:first-child{text-align:left}tbody tr:hover,tr.selected{background:#142840}
+#matrix td{padding:3px}#matrix button{width:100%;border:0;min-height:42px}
+#matrix th:first-child{left:0;z-index:2}#matrix td:first-child{position:sticky;left:0;background:#101d30}
+#matrix td.empty{color:#63758c;text-align:center}
+#plot{width:100%;height:218px;display:block;cursor:crosshair;margin:10px 0 0}
+#details{overflow-wrap:anywhere;font-size:16px;margin:10px 0}
+#raw td:nth-child(2),#raw td:nth-child(3){font-family:ui-monospace,monospace}
+#slow button{padding:3px 9px;color:#9ccaff}
+.bar{display:inline-block;background:#397ce0;border-radius:2px;height:8px;vertical-align:middle}
+.track{display:inline-block;width:74px;text-align:left;background:#1d2f47;line-height:8px;margin-right:9px;border-radius:2px}
+@media(max-width:960px){.split{grid-template-columns:1fr;gap:0}#plot{height:168px}}
+@media(max-width:600px){select{max-width:64vw}.controls{gap:6px}.stat{padding:9px}th,td{padding:7px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><div class="brand">LUMINA &nbsp; / &nbsp; TIMELINE</div><h1 id="title"></h1></div>
+  <div><p id="meta"></p><p class="hot" id="dropped"></p></div>
+</header>
+<section>
+  <div class="row">
+    <div class="controls">
+      <label>From &nbsp;<select id="from"></select></label>
+      <label>To &nbsp;<select id="to"></select></label>
+    </div>
+    <small>Percentiles use nearest rank across complete iterations.</small>
+  </div>
+  <div class="stats" id="stats" aria-live="polite"></div>
+  <div class="row"><h2>Latency by iteration</h2><p id="readout"></p></div>
+  <svg id="plot" role="img" aria-label="Latency by iteration. Click a peak to inspect its iteration."></svg>
+  <small>Click a peak to inspect it. Each column preserves the slowest iteration in its range.</small>
+</section>
+<div class="split">
+  <section>
+    <div class="row"><h2>Latency matrix</h2>
+      <label>Metric &nbsp;<select id="metric"></select></label>
+    </div>
+    <p>Choose a cell to compare a row’s start with a column’s end.</p>
+    <div class="scroll"><table id="matrix" aria-label="Latency matrix"></table></div>
+  </section>
+  <section>
+    <h2>Outlier analysis</h2>
+    <p id="tail"></p>
+    <div class="scroll"><table id="slow" aria-label="Slowest iterations"></table></div>
+  </section>
+</div>
+<section id="explorer">
+  <div class="row">
+    <h2>Iteration explorer</h2>
+    <div class="controls">
+      <button id="prev" aria-label="Previous iteration">←</button>
+      <label>Iteration <input id="iteration" type="number" min="1" step="1"></label>
+      <button id="next" aria-label="Next iteration">→</button>
+    </div>
+  </div>
+  <div id="details" aria-live="polite"></div>
+  <p>Stage deltas compare this iteration with each stage’s median across the full recording.</p>
+  <div class="scroll"><table id="stages" aria-label="Stage breakdown"></table></div>
+</section>
+<section>
+  <h2>Raw ticks</h2>
+  <p id="clock"></p>
+  <div class="scroll"><table id="raw" aria-label="Raw timestamps"></table></div>
+</section>
+</main>
+<script type="application/json" id="capture">__TIMELINE__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const doc = JSON.parse($("capture").textContent);
+const {names, ticks_per_ns:rate} = doc;
+const rows = doc.ticks.map(row => row.map(BigInt));
+const n = rows.length, last = names.length - 1;
+const metrics = ["Min","Mean","p50","p90","p99","p99.9","Max"];
+const summaries = new Map();
+const tick = (i,a,b) => rows[i][b] - rows[i][a];
+const ns = t => Number(t) / rate;
+function fmt(v) {
+  const unit = Math.abs(v) >= 1e6 ? 1e6 : Math.abs(v) >= 1000 ? 1000 : 1;
+  return Number((v / unit).toPrecision(5)) + (unit === 1 ? " ns" : unit === 1000 ? " µs" : " ms");
+}
+function summary(a,b) {
+  const key = a * names.length + b;
+  if (!summaries.has(key)) {
+    const sorted = new BigUint64Array(n);
+    let total = 0n;
+    for (let i = 0; i < n; ++i) {
+      sorted[i] = tick(i,a,b);
+      total += sorted[i];
+    }
+    sorted.sort();
+    const rank = (k,base) => ns(sorted[Math.ceil(k*n/base)-1]);
+    summaries.set(key, {Min:ns(sorted[0]), Mean:Number(total)/n/rate, p50:rank(50,100),
+      p90:rank(90,100), p99:rank(99,100), "p99.9":rank(999,1000), Max:ns(sorted[n-1])});
+  }
+  return summaries.get(key);
+}
+function largestExcess(i,a,b) {
+  let stage = a, excess = -Infinity;
+  for (let j = a; j < b; ++j) {
+    const delta = ns(tick(i,j,j+1)) - summary(j,j+1).p50;
+    if (delta > excess) { stage = j; excess = delta; }
+  }
+  return {stage, excess};
+}
+
+function element(tag, text) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function addRow(table, cells, heading = false) {
+  const tr = element("tr");
+  for (const value of cells) {
+    const cell = element(heading ? "th" : "td");
+    if (typeof value === "object") cell.appendChild(value);
+    else cell.textContent = value;
+    tr.appendChild(cell);
+  }
+  table.appendChild(tr);
+  return tr;
+}
+function options(select, labels, start) {
+  select.replaceChildren();
+  labels.forEach((label,i) => {
+    const opt = element("option",label);
+    opt.value = String(i+start);
+    select.appendChild(opt);
+  });
+}
+function action(text, fn, active) {
+  const button = element("button",text);
+  button.onclick = fn;
+  button.setAttribute("aria-pressed", String(active));
+  return button;
+}
+let from = 0, to = last, current = 0, slowest = [];
+const path = (a,b) => names[a] + " → " + names[b];
+function matrix() {
+  const key = metrics[Number($("metric").value)];
+  const table = $("matrix");
+  table.replaceChildren();
+  addRow(table, ["From / To", ...names.slice(1)], true);
+  const max = summary(0,last)[key];
+  for (let a = 0; a < last; ++a) {
+    const cells = [names[a]];
+    for (let b = 1; b <= last; ++b) {
+      if (b <= a) { cells.push("—"); continue; }
+      const value = summary(a,b)[key];
+      const btn = action(fmt(value), () => selectRange(a,b), a === from && b === to);
+      btn.title = path(a,b) + " · " + key;
+      const strength = max ? Math.sqrt(value / max) : 0;
+      btn.style.background = "rgba(53,126,239," + (.12 + .55 * strength) + ")";
+      cells.push(btn);
+    }
+    addRow(table,cells);
+  }
+}
+function outliers() {
+  const table = $("slow");
+  table.replaceChildren();
+  $("tail").textContent = "Slowest " + slowest.length + " · Largest increase above stage median";
+  addRow(table, ["Iteration","Duration","Stage","Increase"], true);
+  for (const i of slowest) {
+    const {stage, excess} = largestExcess(i,from,to);
+    const link = action("#" + (i+1), () => {
+      inspect(i);
+      $("explorer").scrollIntoView({block:"nearest"});
+    }, i === current);
+    const row = addRow(table, [link, fmt(ns(tick(i,from,to))),
+      excess > 0 ? path(stage,stage+1) : "—", excess > 0 ? "+" + fmt(excess) : "—"]);
+    if (i === current) row.className = "selected";
+  }
+}
+function inspect(i) {
+  if (!Number.isInteger(i) || i < 0 || i >= n) i = current;
+  current = i;
+  $("iteration").value = i+1;
+  $("prev").disabled = i === 0;
+  $("next").disabled = i === n-1;
+  const delta = tick(i,from,to);
+  $("details").textContent = path(from,to) + "  ·  " + fmt(ns(delta)) + "  ·  " + delta + " ticks";
+  const stages = $("stages"), raw = $("raw");
+  stages.replaceChildren();
+  raw.replaceChildren();
+  addRow(stages,["Stage","Share","Duration","Median","Delta"],true);
+  addRow(raw,["Point","Counter","Ticks since first point","Elapsed"],true);
+  const worst = largestExcess(i,from,to);
+  for (let j = 0; j <= last; ++j) {
+    const offset = tick(i,0,j);
+    const point = addRow(raw, [names[j],String(rows[i][j]),String(offset),fmt(ns(offset))]);
+    if (j === from || j === to) point.className = "accent";
+    if (j < from || j >= to) continue;
+    const elapsed = tick(i,j,j+1), value = ns(elapsed), median = summary(j,j+1).p50;
+    const diff = value - median;
+    const share = delta ? Number(elapsed)/Number(delta) : 0;
+    const bar = element("span"), track = element("span"), cell = element("span");
+    track.className = "track";
+    bar.className = "bar";
+    bar.style.width = 100 * share + "%";
+    track.appendChild(bar);
+    cell.append(track, (100 * share).toFixed(1) + "%");
+    const stage = addRow(stages,[path(j,j+1),cell,fmt(value),fmt(median),(diff>0?"+":"")+fmt(diff)]);
+    if (j === worst.stage && worst.excess > 0) stage.className = "hot";
+  }
+  outliers();
+  plot();
+}
+function selectRange(a,b) {
+  from = a;
+  to = b;
+  $("from").value = String(a);
+  options($("to"), names.slice(a+1), a+1);
+  $("to").value = String(b);
+  const stats = $("stats");
+  stats.replaceChildren();
+  for (const [name,value] of Object.entries(summary(a,b))) {
+    const block = element("div");
+    block.className = "stat" + (name === "Max" ? " hot" : name === "p50" ? " accent" : "");
+    block.append(element("small",name), element("strong",fmt(value)));
+    stats.appendChild(block);
+  }
+  slowest = Array.from({length:n}, (_,i) => i).sort((i,j) => {
+    const x = tick(i,a,b), y = tick(j,a,b);
+    return x > y ? -1 : x < y ? 1 : i-j;
+  }).slice(0,10);
+  matrix();
+  inspect(current);
+}
+function svgElement(tag, attrs, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
+  if (text !== undefined) e.textContent = text;
+  $("plot").appendChild(e);
+  return e;
+}
+function plot() {
+  const svg = $("plot");
+  const w = svg.clientWidth, h = svg.clientHeight, left = 92, width = Math.max(1,w-left-28);
+  const top = 16, bottom = h-30, max = summary(from,to).Max || 1;
+  const x = i => left + width * (n === 1 ? .5 : i/(n-1));
+  const y = value => bottom - (bottom-top)*value/max;
+  const text = (x,y,t,anchor) => svgElement("text",
+    {x,y,fill:"#a8bad3","font-size":12,"text-anchor":anchor},t);
+  svg.replaceChildren();
+  for (let k = 0; k <= 4; ++k) {
+    const value = max*k/4, py = y(value);
+    svgElement("line",{x1:left,x2:left+width,y1:py,y2:py,stroke:"#293b53"});
+    text(left-10,py+4,fmt(value),"end");
+  }
+  const intervals = Math.min(n-1,Math.max(1,Math.floor(width/92)));
+  for (let k = 0; k <= intervals; ++k) {
+    const i = Math.round((n-1)*k/(intervals || 1));
+    text(x(i),bottom+22,i+1,"middle");
+  }
+  const bins = Math.min(n,width), peaks = [];
+  let d = "";
+  for (let k = 0; k < bins; ++k) {
+    const lo = Math.floor(k*n/bins), hi = Math.floor((k+1)*n/bins);
+    let low = lo, high = lo;
+    for (let i = lo+1; i < hi; ++i) {
+      if (tick(i,from,to) > tick(high,from,to)) high = i;
+      if (tick(i,from,to) < tick(low,from,to)) low = i;
+    }
+    peaks.push(high);
+    for (const j of low === high ? [low] : [Math.min(low,high),Math.max(low,high)])
+      d += (d ? " L" : "M") + x(j).toFixed(2) + " " + y(ns(tick(j,from,to))).toFixed(2);
+  }
+  svgElement("path",{d,stroke:"#589bff","stroke-width":1.7,fill:"none"});
+  for (const i of slowest) svgElement("circle",{cx:x(i), cy:y(ns(tick(i,from,to))), r:3, fill:"#ff7183"});
+  const cursor = svgElement("line",{y1:top,y2:bottom,stroke:"#dbeaff","stroke-dasharray":"4 3"});
+  function cursorAt(i) {
+    cursor.setAttribute("x1", x(i));
+    cursor.setAttribute("x2", x(i));
+    $("readout").textContent = "#" + (i+1) + " · " + fmt(ns(tick(i,from,to)));
+  }
+  function index(ev) {
+    const fraction = (ev.clientX - svg.getBoundingClientRect().left - left) / width;
+    const bin = n === bins ? Math.round(fraction*(n-1)) : Math.floor(fraction*bins);
+    return peaks[Math.max(0,Math.min(bins-1,bin))];
+  }
+  cursorAt(current);
+  svg.onpointermove = ev => cursorAt(index(ev));
+  svg.onpointerleave = () => cursorAt(current);
+  svg.onclick = ev => inspect(index(ev));
+}
+
+document.title = doc.title + " · Lumina";
+$("title").textContent = doc.title;
+$("meta").textContent = n.toLocaleString("en-US") + " iterations · " + names.length + " points · " + doc.clock;
+$("clock").textContent = doc.clock + " · " + rate + " ticks/ns · Highlighted rows mark the selected endpoints.";
+if (doc.dropped) $("dropped").textContent = doc.dropped + " discarded iterations";
+options($("from"),names.slice(0,last),0);
+options($("metric"),metrics,0);
+$("metric").value = String(metrics.indexOf("p99"));
+$("metric").onchange = matrix;
+$("from").onchange = () => {
+  const a = Number($("from").value);
+  selectRange(a,to > a ? to : last);
+};
+$("to").onchange = () => selectRange(from,Number($("to").value));
+$("iteration").max = n;
+$("iteration").onchange = () => inspect(Number($("iteration").value)-1);
+$("prev").onclick = () => inspect(current-1);
+$("next").onclick = () => inspect(current+1);
+selectRange(0,last);
+window.addEventListener("resize",plot);
+</script>
+</body>
+</html>
