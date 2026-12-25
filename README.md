@@ -284,6 +284,34 @@ ardından `Remove-Item Env:LAT_PIN_CPU` ile ayarı kaldırabilirsin.
 İş parçacıklarına farklı CPU atamak için her çalışanın başında
 `lat::pin_to_cpu(id)` çağır. [Platform davranışı ve sınırlar](docs/architecture.md#cpu-sabitleme).
 
+### Program boyunca CPU rezervasyonu
+
+Ölçümü yapan iş parçacığı `main` ise kalibrasyondan ve çalışanları başlatmadan önce bir kez çağır.
+
+```cpp
+#include <lat/lat.hpp>
+
+int main() {
+    if (!lat::reserve_and_pin_cpu(3)) return 1;
+    // Ölçümler burada çalışır.
+    return 0;  // Normal süreç kapanışında rezervasyon bırakılır.
+}
+```
+
+Ölçümü ayrı bir çalışan yapıyorsa `main` içinde yalnızca `lat::reserve_cpu(3)` çağır. Çalışanın başında `lat::pin_to_cpu(3)` kullan. Her iki çağrının sonucunu kontrol et. Rezervasyon başarısız olursa Lumina sessizce yalnızca sabitlemeye geçmez.
+
+| API | Davranış |
+|---|---|
+| `lat::reserve_and_pin_cpu(id)` | CPU’yu ayırır ve çağıran iş parçacığını sabitler. Sabitleme başarısızsa rezervasyonu geri almayı dener. |
+| `lat::reserve_cpu(id)` / `lat::unreserve_cpu(id)` | Normal çıkışa kadar ayırır veya daha erken bırakır. Sabitleme ayarını değiştirmez. |
+| `lat::ScopedCpuReservation guard(id)` | `guard.valid()` ile kontrol et. Kapsam bitince veya `guard.release()` ile rezervasyonu bırakır. Sabitleme ayrıca yapılır. |
+| `lat::supports_cpu_reservation()` | Rezervasyon mekanizmasının kullanılabilirliğini kontrol eder. Son kararı ayırma çağrısı verir. |
+| `lat::reserved_cpus()`, `lat::available_cpus()`, `lat::is_cpu_reserved(id)` | Platformun bildirdiği ayrılmış ve kullanılabilir mantıksal CPU’ları sorgular. Bilgi alınamayan platformlarda listeler boş olabilir. |
+
+**VxWorks SMP çekirdek modüllerinde** görev girişinde kapsamlı rezervasyon kullan. **Linux** için uygulamaya özel tek CPU’lu bir cgroup v2 ve `LAT_CPUSET_DIR` gerekir. Windows ve macOS üzerinde ayırma isteği `false` döndürür. [Platform kurulumu, yetkiler ve kapanış davranışı](docs/integration.md#cpu-rezervasyonu).
+
+Örnek uygulamada rezervasyonu isteğe bağlı olarak `./build/timing/timepoint_demo --reserve-cpu 3` ile etkinleştirebilirsin. İstek başarısız olursa uygulama ölçüme başlamadan hata koduyla çıkar.
+
 ## Zaman noktaları ve iterasyonlar
 
 [`timepoint_demo`](examples/timepoint_demo.cpp) 4.096 paketin her birinde dört zaman noktası saklar. Döngü bittikten sonra aynı noktalardan çözümleme, risk kontrolü, yayınlama ve toplam işlem sürelerini çıkarır. Ardışık paket başlangıçlarını karşılaştırarak **4.095 tam iterasyon aralığı** hesaplar.

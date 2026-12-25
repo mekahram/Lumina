@@ -3,6 +3,7 @@
 #include "clock.hpp"
 #include "compiler.hpp"
 #include "cpu.hpp"
+#include "cpu_reservation.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
 #include "report.hpp"
