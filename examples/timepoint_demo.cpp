@@ -1,7 +1,9 @@
 // Replay an order feed and analyze the same timestamps in several ways.
 #include <lat/lat.hpp>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 
@@ -34,7 +36,29 @@ bool save_points(const Replay& packets, const lat::TickConverter& conv) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 1) {
+        if (argc != 3 || std::strcmp(argv[1], "--reserve-cpu") != 0 || !*argv[2]) {
+            std::fprintf(stderr, "Usage: timepoint_demo [--reserve-cpu ID]\n");
+            return 1;
+        }
+        int cpu = 0;
+        for (const char* p = argv[2]; *p; ++p) {
+            const int digit = *p - '0';
+            if (digit < 0 || digit > 9 || cpu > (INT_MAX - digit) / 10) {
+                std::fprintf(stderr, "Invalid logical CPU ID\n");
+                return 1;
+            }
+            cpu = cpu * 10 + digit;
+        }
+        if (!lat::reserve_and_pin_cpu(cpu)) {
+            std::fprintf(stderr,
+                         "Could not reserve and pin CPU %d. Check platform support, CPU "
+                         "availability and permissions.\n",
+                         cpu);
+            return 1;
+        }
+    }
     const auto& conv = lat::time_converter();
     if (!(conv.ticks_per_ns() > 0)) return 1;
 

@@ -43,6 +43,27 @@ target_include_directories(lat INTERFACE
 )
 target_link_libraries(lat INTERFACE Threads::Threads)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "VxWorks")
+  include(CheckCXXSourceCompiles)
+  function(_lat_check_vx_reservation)
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    set(CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    check_cxx_source_compiles([=[
+      #define LAT_VXWORKS_CPU_RESERVATION 1
+      #include <lat/cpu_reservation.hpp>
+      #ifndef LAT_VXWORKS_HAS_CPU_INDEX
+      #error Requires VxWorks SMP kernel headers
+      #endif
+      int main() { return lat::reserve_cpu(1) ? 0 : 1; }
+    ]=] LAT_HAS_VX_RESERVATION)
+  endfunction()
+  _lat_check_vx_reservation()
+  if(LAT_HAS_VX_RESERVATION)
+    target_compile_definitions(lat INTERFACE LAT_VXWORKS_CPU_RESERVATION=1)
+  endif()
+endif()
+
 if(LAT_BUILD_TRACE)
   add_library(lat_trace STATIC src/trace.cpp)
   add_library(lat::trace ALIAS lat_trace)
@@ -169,6 +190,11 @@ endif()
 # --- Testler --------------------------------------------------------------
 if(LAT_BUILD_TESTS)
   enable_testing()
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "VxWorks")
+    add_executable(test_cpu_reservation tests/test_cpu_reservation.cpp)
+    target_link_libraries(test_cpu_reservation PRIVATE lat)
+    add_test(NAME cpu_reservation COMMAND test_cpu_reservation)
+  endif()
   foreach(t clock cpu histogram overhead scope export bench rate timeseries timepoint)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE lat)

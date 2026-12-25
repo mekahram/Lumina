@@ -76,6 +76,22 @@ static void test_environment(int cpu) {
 #endif
 
 int main() {
+    CHECK(!lat::reserve_cpu(-1) && !lat::unreserve_cpu(-1));
+    CHECK(!lat::reserve_and_pin_cpu(-1));
+    CHECK(!lat::is_cpu_reserved(-1));
+#if defined(__linux__)
+    CHECK(lat::detail::cpu_list_contains("0-3,5,7-9", 8));
+    CHECK(!lat::detail::cpu_list_contains("0-3,5,7-9", 6));
+    CHECK(!lat::detail::cpu_list_contains("", 0));
+    setenv("LAT_CPUSET_DIR", "/tmp", 1);
+    CHECK(!lat::supports_cpu_reservation());
+    CHECK(!lat::reserve_cpu(3));
+    unsetenv("LAT_CPUSET_DIR");
+#elif !defined(LAT_VXWORKS_CPU_RESERVATION)
+    CHECK(!lat::supports_cpu_reservation());
+    lat::ScopedCpuReservation unsupported(3);
+    CHECK(!unsupported.valid());
+#endif
     CHECK(!lat::pin_to_cpu(-1));
     CHECK(!lat::pin_to_cpu(INT_MAX));
     const int cpu = lat::current_cpu();

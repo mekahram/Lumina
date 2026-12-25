@@ -280,6 +280,41 @@ tek bir yükleme adresi yanlış eşleşmelere yol açabilir.
 
 ---
 
+## CPU rezervasyonu
+
+[Rezervasyon API’si](../include/lat/cpu_reservation.hpp) `<lat/lat.hpp>` içinde hazırdır. Aynı programda bir defada bir mantıksal CPU ayrılabilir. Tekrar istekler, geçersiz CPU kimlikleri ve desteklenmeyen platformlar `false` döndürür. Sabitleme ve rezervasyonun ömürleri ayrıdır. Erken bırakma, thread’in önceki affinity maskesini geri yüklemez.
+
+### VxWorks SMP
+
+`CMAKE_SYSTEM_NAME=VxWorks` ile CMake, çekirdek başlıklarında `vxCpuEnabledGet`, `vxCpuReservedGet`, `vxCpuReserve` ve `vxCpuUnreserve` kullanan adaptörü derlemeyi dener. `LAT_HAS_VX_RESERVATION` başarılıysa `lat::lat` hedefi `LAT_VXWORKS_CPU_RESERVATION=1` tanımını iletir. Hedef imajda ilgili sembollerin bulunmasını ayrıca doğrula. SDK veya hedef türünü değiştirirsen yeni bir CMake derleme dizini kullan. RTP ve uyumsuz SDK’larda mevcut affinity desteği ayrı çalışır.
+
+```cpp
+int measurement_task() {
+    lat::ScopedCpuReservation cpu(3);
+    if (!cpu.valid() || !lat::pin_to_cpu(3)) return ERROR;
+    // Ölçümden önce gerekli diğer görevleri başlat, dönüşten önce tamamla.
+    return OK;
+}
+```
+
+Görevden normal dönüşte yerel nesne rezervasyonu bırakır. DKM’de görev dönüşü modülün statik nesnelerini sonlandırmayabilir. Bu nedenle görev ömrü için yukarıdaki RAII biçimini kullan. Aynı CPU’ya açıkça bağlanan diğer görevler ve donanım kesmeleri çalışmaya devam edebilir. Yönetimi başka bileşenlerle eşzamanlı değiştirme.
+
+### Linux
+
+[Çekirdek izolasyonu](https://docs.kernel.org/admin-guide/cpu-isolation.html) için [cgroup v2 cpuset](https://docs.kernel.org/admin-guide/cgroup-v2.html) kullanılır. Yönetici uygulama için ayrı bir yaprak cgroup hazırlamalı ve süreci **başlatmadan önce** bu gruba yerleştirmelidir. Örneğin CPU 3 için aşağıdaki koşulları sağla.
+
+- `LAT_CPUSET_DIR` grubun mutlak yoludur. Örnek değer `/sys/fs/cgroup/bench/worker`.
+- `cpuset.cpus` ve `cpuset.cpus.effective` yalnızca `3` içermelidir. `cgroup.procs` yalnızca uygulamanın PID’sini içermelidir. Alt grup olmamalıdır.
+- `cpuset.cpus.partition` başlangıçta `member` olmalıdır. Üst grup ve izinler geçerli bir `isolated` bölümü oluşturmaya uygun olmalıdır. Yalnızca yönetimini bu uygulamaya bıraktığın grubu kullan.
+
+Lumina süreçleri taşımaz veya CPU maskelerini yeniden yapılandırmaz. Bölümü kilitleyip `isolated` durumuna geçirir ve sonucu okur. Normal çıkışta önceki `member` durumuna döndürür. Sistemin önceden ayırdığı bölümü devralmaz. İzolasyon grubun bütün iş parçacıklarına uygulanır. Arka plan işlerini ayrı süreçte ve grubun dışında çalıştır. Önceden izole edilmiş bir grupta yalnızca `pin_to_cpu` kullanabilirsin. `available_cpus()` çağıran thread’in affinity maskesini ve sistemin bildirdiği izole CPU listelerini dikkate alır.
+
+### Diğer platformlar ve kapanış
+
+Windows 10+ hedef SDK’larında [CPU Sets](https://learn.microsoft.com/en-us/windows/win32/procthread/cpu-sets) bilgisi okunabiliyorsa listeler sistemin bildirdiği tahsisleri gösterir. Lumina Windows ve macOS’ta sistem rezervasyonu oluşturmaz. Bu platformlarda `supports_cpu_reservation()` ve ayırma işlemleri `false` döndürür.
+
+`reserve_cpu` ve `reserve_and_pin_cpu` ile alınan rezervasyonun temizliği normal C++ kapanışında çalışır. `SIGKILL`, `_Exit`, zorunlu görev silme veya çökme halinde temizleme garantisi yoktur. Bırakma sonucunu kontrol etmek istiyorsan kapanıştan önce `unreserve_cpu(id)` veya kapsam nesnesinde `release()` çağır. Bu işlemleri gerçek zamanlı ölçüm döngüsünün dışında yap.
+
 ## 5. VxWorks 7 Entegrasyon Notları (RTP & DKM)
 
 ### Salt Header-Only Kurulum (Önerilen Başlangıç)
