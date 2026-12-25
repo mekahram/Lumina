@@ -57,7 +57,7 @@ Mod B için `LAT_BUILD_INSTRUMENT=ON` ve `LAT_BUILD_TRACE=ON` ile derle. `lat_en
 - Kontrol işlemlerini tek bir iş parçacığından çağır. `start()` yeni kayıt açar, gerekirse varsayılan ayarlarla başlatır ve önceki ölçümleri temizler. Kaydetmek istediğin sonuçları bir sonraki `start()` öncesinde dışa aktar.
 - `pause()` ve `resume()` ölçümü geçici olarak durdurup sürdürür. `reset()` veriyi siler ve etkinlik durumunu korur. Sınırı geçen açık çağrılar geçersiz sayılır. Periyot ölçümü ilk yeni tikte tekrar başlar.
 - `stop()` kaydı kapatır. Çalışanları bekleme noktasına getir veya birleştir. `initialize()`, `start()`, `reset()` ve `save()` sırasında kayıt alanlarına başka iş parçacığı erişmemeli. `save()` yalnızca duraklatılmış ya da kapalı kayıtta çalışır.
-- Her çalışan kendi `set_thread_name()` çağrısını yapar. Adın ilk 63 baytı kopyalanır. Kapsam ve metrik etiketleri adresle ayırt edilir. Aynı ölçüm için sabit adresli, kayıt dışa aktarılana kadar yaşayan bir dize kullan. Yeni çalışanlarla farklı bir havuz kurarken `stop()` ardından yeniden `initialize()` çağır. Ayrılan iş parçacığı yuvaları `reset()` ile geri verilmez.
+- Her çalışan kendi `set_thread_name()` çağrısını yapar. Adın en fazla 63 baytı kopyalanır. Son UTF-8 karakteri sığmazsa tamamı atlanır. Kapsam ve metrik etiketleri adresle ayırt edilir. Aynı ölçüm için sabit adresli, kayıt dışa aktarılana kadar yaşayan bir dize kullan. Yeni çalışanlarla farklı bir havuz kurarken `stop()` ardından yeniden `initialize()` çağır. Ayrılan iş parçacığı yuvaları `reset()` ile geri verilmez.
 - Varsayılan sınırlar 8 iş parçacığı, her birinde 128 fonksiyon veya bütçe çeşidi, 64 seviye ve 8192 olaydır. `memory_limit` önceden ayrılan kayıt dizilerini sınırlar. Kalibrasyon, ayırıcı ek yükü, uygulama ve dışa aktarma belleği bu sayıya dahil değildir. `profiler::storage_bytes()` dizi boyutlarını döndürür.
 - `LAT_REALTIME_SAFE=ON` gerçek zamanlı bölümden önce kayıt belleğini hazırlar ve Mod B'nin eski otomatik kaydını kapatır. Önce `initialize()` çağır ve her çalışanı kaydet. Ölçüm sırasında kayıt yolu dinamik ayırma, mutex ve dosya erişimi kullanmaz. Saat ve CPU okumanın maliyetini hedefte doğrula. Donanımsal gerçek zaman garantisi vermez. Dosya yazma, sayaç kurma, kilit ve uygulamanın kendi bellek tahsisi gerçek zamanlı kayıt yolunun dışındadır.
 
@@ -99,6 +99,8 @@ python3 tools/check_regression.py --baseline b1.json b2.json b3.json \
 ```
 
 Klasik profil, benchmark ve oturum kayıtları kabul edilir. Her seri için koşuların seçilen metriği üzerinden aritmetik ortalama, örnek standart sapması ve yaklaşık %95 Student t güven aralığı hesaplanır. Koşular bağımsız ve karşılaştırılabilir olmalı. Tek koşuda sapma ve aralık boştur. Karar sınırı referans ortalamasının %105'i artı 20 ns olur. Aralık karar eşiği olarak kullanılmaz. Eksik seri veya regresyon çıkış kodu 1 üretir. `--strict` adayda kayıt kaybı ya da bütçe ihlalini de hata kabul eder. Geçersiz girdi ve katı kontrol hataları kod 2 döndürür.
+
+Klasik Mod B JSON çıktısında `rejected` kayıt alanı bulamayan iş parçacıklarını, `dropped` kaydedilemeyen çağrıları, `dropped_stacks` tablo dolduğunda kaydedilemeyen çağrı yollarını sayar. Kalibrasyon kendi tablolarını kullanır. `--strict` adayda bu sayaçlardan biri sıfırdan büyükse karşılaştırmayı reddeder. Eski dosyalarda bulunmayan sayaçlardan kayıp tespit edilemez. Karşılaştırma grafiklerinde sıfıra bölme gerektiren oranlar `N/A` ile gösterilir. İki süre de sıfır olduğunda `Both 0 ns` yazılır.
 
 ## Canlı ve uzak inceleme
 

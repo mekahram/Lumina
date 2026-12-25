@@ -43,6 +43,24 @@ class Reports(unittest.TestCase):
             other = checks.series([f], "p99", False)
             self.assertTrue(checks.compare({"bench": checks.stats([5])}, other, 10, 0)[0]["failed"])
 
+    def test_classic_loss(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "instrument.json"
+            doc = dict(mode="instrument", entries=[dict(name="worker", calls=1000, percentiles_ns={"99": 10})])
+            baseline = Path(d) / "baseline.json"
+            baseline.write_text(json.dumps(doc))
+            for field in ("rejected", "dropped", "dropped_stacks"):
+                with self.subTest(field=field):
+                    path.write_text(json.dumps({**doc, field: 1}))
+                    self.assertIn("worker", checks.series([path], "p99", False))
+                    with self.assertRaises(ValueError):
+                        checks.series([path], "p99", True)
+                    result = subprocess.run([sys.executable, checks.__file__, "--strict",
+                                             "--baseline", str(baseline), "--candidate", str(path)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn(str(path), result.stderr)
+
     def test_live(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/"live.json"

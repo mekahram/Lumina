@@ -72,6 +72,9 @@ int main() {
     const auto& fallback = b.run("fallback", [&] { ++fallback_calls; });
     CHECK(fallback.batch == 1);
     CHECK(fallback_calls == b.options().warmup_iterations + 1000);
+    CHECK(&r == &b.results().front());
+    CHECK(r.name == "chain" && r.batch == 1);
+    CHECK(rb.name == "tiny" && r8.batch == 8);
     auto noop = [] {};
     b.options().max_batch = -1;
     CHECK(b.choose_batch(noop) == 1);

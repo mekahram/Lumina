@@ -1,15 +1,5 @@
-// lat/timeseries.hpp — Sabit bellekli zaman-dilimli gecikme kaydı (Time Series & Heatmap).
-//
-// Tek bir Histogram tüm ölçümleri tek sepette toplar; "o 2 ms'lik sıçrama
-// 1. saniyede mi oldu, ısınmada mı, yoksa her 500 ms'de bir periyodik mi?"
-// sorusunu yanıtlayamaz.
-//
-// Çözüm: zamanı eşit genişlikli dilimlere (ör. 50 ms) böl ve her dilim için
-// önceden ayrılmış küçük bir Histogram<SubBucketBits> tut:
-//   - SubBucketBits = 4 -> 976 kova ≈ 7.8 KB/dilim (max göreli hata %6.25).
-//   - 256 dilim ≈ 2 MB, kurucuda BİR kez ayrılır; sıcak yolda `new` YOK.
-//   - JSON çıktısı hem zaman çizgisi (p50/p90/p99/p99.9) hem 2D ısı haritası
-//     (Brendan Gregg tarzı latency heatmap) için ham kovaları içerir.
+// Preallocate one histogram per time slice. The default 256 slices need about 2 MiB.
+// JSON includes per-slice percentiles and nonempty buckets for the heatmap.
 #pragma once
 
 #include <algorithm>
@@ -26,6 +16,7 @@
 
 namespace lat {
 
+/// Group durations by timestamp using a fixed number of preallocated slices.
 template <unsigned SubBucketBits = 4> class TimeSeries {
 public:
     using SliceHist = Histogram<SubBucketBits>;
@@ -35,9 +26,12 @@ public:
         : name_(std::move(name)), conv_(conv), ov_(ov),
           slice_ms_(slice_ms > 0.0 && std::isfinite(slice_ms) ? slice_ms : 50.0),
           slice_ticks_(std::max<ticks_t>(1, conv.from_ns(slice_ms_ * 1e6))),
-          slices_(std::max<std::size_t>(1, max_slices)) {}
+          slices_(std::max<std::size_t>(1, max_slices)) {
+        // Report the actual tick-aligned interval, including sub-tick requests.
+        if (conv.ticks_per_ns()) slice_ms_ = conv.to_ns(slice_ticks_) / 1e6;
+    }
 
-    // Zaman ekseninin başlangıç noktasını sabitle (çağrılmazsa ilk kayıtta başlar).
+    /// Set the origin explicitly. Otherwise the first sample sets it.
     void start() noexcept {
         prepare_measurement_thread();
         start(Clock::start());
@@ -48,7 +42,7 @@ public:
         started_ = true;
     }
 
-    // Sıcak yol: caller zaten Clock::stop() okuduysa ek saat okuması yapmaz.
+    /// Reuse a timestamp read by the caller without an additional clock read.
     void record(ticks_t now, ticks_t duration) noexcept {
         if (!started_) {
             t0_ = now;
@@ -84,7 +78,7 @@ public:
     std::uint64_t dropped() const noexcept { return dropped_; }
     const SliceHist& slice(std::size_t i) const noexcept { return slices_[i]; }
 
-    // Tüm dilimleri tek bir toplam histograma indirger (toplam çağrı kontrolü vb.).
+    /// Count retained measurements across all slices.
     std::uint64_t total_calls() const noexcept {
         std::uint64_t sum = 0;
         for (std::size_t i = 0; i < active_slices_; ++i)
@@ -115,12 +109,12 @@ inline bool write_timeseries_json(const TimeSeries<S>& ts, const std::string& pa
       << "\",\n  \"clock\": \"" << detail::json_escape(Clock::name)
       << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4) << conv.ghz()
       << ",\n  \"overhead_ns\": " << std::setprecision(2) << conv.to_ns(ts.overhead().min)
-      << ",\n  \"slice_ms\": " << std::setprecision(3) << ts.slice_ms()
+      << ",\n  \"slice_ms\": " << std::setprecision(12) << ts.slice_ms()
       << ",\n  \"dropped\": " << ts.dropped() << ",\n  \"slices\": [";
     for (std::size_t i = 0; i < ts.slice_count(); ++i) {
         const auto& h = ts.slice(i);
         if (i) f << ',';
-        f << "\n    {\n      \"t_ms\": " << std::setprecision(3) << i * ts.slice_ms()
+        f << "\n    {\n      \"t_ms\": " << std::setprecision(12) << i * ts.slice_ms()
           << ",\n      \"calls\": " << h.count() << ",\n      \"min_ns\": " << std::setprecision(2)
           << conv.to_ns(h.min()) << ",\n      \"mean_ns\": " << conv.to_ns(h.mean())
           << ",\n      \"p50_ns\": " << conv.to_ns(h.percentile(50.0))

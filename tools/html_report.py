@@ -508,7 +508,7 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
     <div class="panel-head">
       <div>
         <h2>Performance by run</h2>
-        <p class="panel-desc">A speedup above 1× means the candidate took less time than the baseline.</p>
+        <p class="panel-desc">A speedup above 1× means the candidate took less time than the baseline. N/A indicates a zero denominator. Only positive, finite ratios have a bar.</p>
       </div>
       <div class="controls">
         <label>Baseline <select id="diffBase"></select></label>
@@ -617,6 +617,15 @@ function renderHeader() {
     p.className = "pill";
     p.textContent = `${ds.label} · ${m.mode || "?"} · ${m.clock || "?"} (${(m.ghz || 0).toFixed(3)} GHz) · overhead ${(m.overhead_ns || 0).toFixed(1)} ns`;
     pills.appendChild(p);
+    if (m.rejected || m.dropped || m.dropped_stacks) {
+      const warning = document.createElement("span");
+      warning.className = "pill";
+      warning.style.color = "#ff929f";
+      warning.textContent = ds.label + " · Partial capture · " + fmtInt(m.rejected || 0) +
+        " rejected workers · " + fmtInt(m.dropped || 0) + " dropped calls · " +
+        fmtInt(m.dropped_stacks || 0) + " dropped stack samples";
+      pills.appendChild(warning);
+    }
   });
 
   const cards = document.getElementById("summaryCards");
@@ -1073,9 +1082,14 @@ function renderBreakdown() {
 }
 
 // --- 5) Diff / Speedup ---
-function formatChange(speedup, pct) {
-  const change = Number(pct.toPrecision(3));
-  return `${Number(speedup.toPrecision(5))}× (${change > 0 ? "+" : ""}${change}%)`;
+function comparison(bv, cv) {
+  const speedup = cv > 0 ? bv / cv : null;
+  const pct = bv > 0 ? Number((((cv - bv) / bv) * 100).toPrecision(3)) : null;
+  const ratio = speedup === null ? "N/A" : Number(speedup.toPrecision(5)) + "×";
+  const change = pct === null ? "N/A" : (pct > 0 ? "+" : "") + pct + "%";
+  const label = bv === 0 && cv === 0 ? "Both 0 ns" : ratio + " (" + change + ")";
+  const cls = bv > cv * 1.03 ? "good" : bv < cv * 0.97 ? "bad" : "neutral";
+  return {label, cls, log: speedup > 0 && Number.isFinite(speedup) ? Math.log2(speedup) : null};
 }
 
 function metricVal(entry, key) {
@@ -1094,9 +1108,7 @@ function renderDiff() {
     const ce = candMap.get(be.name);
     if (!ce) return;
     const bv = metricVal(be, metric), cv = metricVal(ce, metric);
-    const speedup = cv > 0 ? bv / cv : 1;
-    const pct = bv > 0 ? ((cv - bv) / bv) * 100 : 0;
-    pairs.push({ name: be.name, be, ce, bv, cv, speedup, pct });
+    pairs.push({ name: be.name, be, ce, bv, cv, ...comparison(bv, cv) });
   });
 
   const svg = document.getElementById("svgDiff");
@@ -1114,9 +1126,9 @@ function renderDiff() {
   }
 
   const maxLog = pairs.reduce((largest, p) =>
-    Math.max(largest, Math.abs(Math.log2(Math.max(.05, p.speedup)))), 0) || 1;
+    Math.max(largest, Math.abs(p.log ?? 0)), 0) || 1;
   const xZero = pad.l + pw / 2;
-  const xScale = (sp) => xZero + (Math.log2(Math.max(0.05, sp)) / (maxLog * 1.15)) * (pw / 2);
+  const xScale = (log) => xZero + (log / (maxLog * 1.15)) * (pw / 2);
 
   svg.appendChild(el("line", { x1: xZero, y1: pad.t, x2: xZero, y2: pad.t + ph, stroke: "#a6b5cc", "stroke-dasharray": "4,3" }));
   svg.appendChild(el("text", { x: xZero, y: pad.t + ph + 20, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, "1.0x (no change)"));
@@ -1125,22 +1137,27 @@ function renderDiff() {
 
   pairs.forEach((p, i) => {
     const cy = pad.t + i * rowH + rowH / 2;
-    const x = xScale(p.speedup);
-    const col = p.speedup >= 1.03 ? "#60bcff" : p.speedup <= 0.97 ? "#ff5362" : "#a6b5cc";
+    const col = p.cls === "good" ? "#60bcff" : p.cls === "bad" ? "#ff5362" : "#a6b5cc";
     const lbl = shortName(p.name, 28);
     svg.appendChild(el("text", { x: pad.l - 12, y: cy + 4, fill: "#e8eef8", "font-size": 12, "text-anchor": "end" }, lbl));
+    if (p.log === null) {
+      svg.appendChild(el("text", { x: pad.l + 8, y: cy + 4, fill: col, "font-size": 12 }, fmtNs(p.bv) + " → " + fmtNs(p.cv)));
+      svg.appendChild(el("text", { x: pad.l + pw + 10, y: cy + 4, fill: col, "font-size": 12 }, p.label));
+      return;
+    }
+    const x = xScale(p.log);
     const bx = Math.min(xZero, x), bw = Math.abs(x - xZero);
     const bar = el("rect", { x: bx, y: cy - 11, width: bw, height: 22, fill: col, rx: 3, opacity: 0.85 });
     bar.addEventListener("mousemove", (ev) => {
       showTooltip(ev, `${p.name} (${metric === "mean" ? "mean" : "p" + metric})`, [
         [baseDs.label, fmtNs(p.bv)],
         [candDs.label, fmtNs(p.cv)],
-        ["Speedup", formatChange(p.speedup, p.pct)],
+        ["Speedup", p.label],
       ]);
     });
     bar.addEventListener("mouseleave", hideTooltip);
     svg.appendChild(bar);
-    const txt = formatChange(p.speedup, p.pct);
+    const txt = p.label;
     svg.appendChild(el("text", { x: pad.l + pw + 10, y: cy + 4, fill: col, "font-size": 12, "font-weight": 600 }, txt));
   });
 
@@ -1158,13 +1175,11 @@ function renderDiff() {
     tr.appendChild(tdName);
     ["50", "99", "99.9"].forEach((k) => {
       const bv = p.be.percentiles_ns[k], cv = p.ce.percentiles_ns[k];
-      const sp = cv > 0 ? bv / cv : 1;
-      const pct = bv > 0 ? ((cv - bv) / bv) * 100 : 0;
+      const {label, cls} = comparison(bv, cv);
       const tdV = document.createElement("td");
       tdV.textContent = `${fmtNs(bv)} → ${fmtNs(cv)}`;
       const tdD = document.createElement("td");
-      const cls = sp >= 1.03 ? "good" : sp <= 0.97 ? "bad" : "neutral";
-      tdD.innerHTML = `<span class="badge ${cls}">${formatChange(sp, pct)}</span>`;
+      tdD.innerHTML = `<span class="badge ${cls}">${label}</span>`;
       tr.appendChild(tdV);
       tr.appendChild(tdD);
     });
@@ -1495,6 +1510,8 @@ function heatColor(t) {
   return `rgb(${r},${g},${b})`;
 }
 
+function formatMs(t) { return Number(t.toPrecision(8)).toString(); }
+
 function renderMeta() {
   document.getElementById("metaPill").textContent =
     `${TS.name || "timeseries"} · ${TS.clock || "?"} (${(TS.ghz || 0).toFixed(3)} GHz) · slice ${TS.slice_ms} ms · overhead ${(TS.overhead_ns || 0).toFixed(1)} ns`;
@@ -1505,7 +1522,7 @@ function renderMeta() {
   const durMs = SLICES.length * (TS.slice_ms || 0);
   const cards = document.getElementById("cards");
   [
-    ["Samples", fmtInt(totalCalls), `${SLICES.length} slices (${durMs.toFixed(0)} ms)`],
+    ["Samples", fmtInt(totalCalls), `${SLICES.length} slices (${formatMs(durMs)} ms)`],
     ["Slice duration", `${TS.slice_ms} ms`, TS.dropped ? `Dropped ${fmtInt(TS.dropped)}` : "No dropped samples"],
     ["Peak p99", fmtNs(maxP99), "across time slices"],
     ["Maximum latency", fmtNs(maxSpike), "single sample"],
@@ -1547,7 +1564,7 @@ function renderLine() {
     });
   });
   if (!isFinite(minY)) minY = 1;
-  const tMax = Math.max(TS.slice_ms, (SLICES.length - 1) * TS.slice_ms);
+  const tMax = Math.max(TS.slice_ms, (SLICES.length - 1) * TS.slice_ms) || 1;
   const xScale = (t) => pad.l + (t / tMax) * pw;
   const yAxis = axis(minY, maxY, logY);
   const yScale = y => pad.t + ph * (1 - yAxis.scale(y));
@@ -1557,7 +1574,7 @@ function renderLine() {
     const tv = tMax * (i / 6);
     const x = xScale(tv);
     svg.appendChild(el("line", { x1: x, y1: pad.t, x2: x, y2: pad.t + ph, stroke: "#263447" }));
-    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, `${tv.toFixed(0)} ms`));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, `${formatMs(tv)} ms`));
   }
   const yTicks = yAxis.ticks;
   yTicks.forEach((yv) => {
@@ -1595,7 +1612,7 @@ function renderLine() {
     const s = SLICES[idx];
     const x = xScale(s.t_ms);
     vline.setAttribute("x1", x); vline.setAttribute("x2", x); vline.setAttribute("opacity", "0.75");
-    showTT(ev, `t = ${s.t_ms.toFixed(1)} ms (n=${fmtInt(s.calls)})`, [
+    showTT(ev, `t = ${formatMs(s.t_ms)} ms (n=${fmtInt(s.calls)})`, [
       ["p50", fmtNs(s.p50_ns)], ["p90", fmtNs(s.p90_ns)], ["p99", fmtNs(s.p99_ns)],
       ["p99.9", fmtNs(s.p999_ns)], ["max", fmtNs(s.max_ns)],
     ]);
@@ -1653,7 +1670,7 @@ function renderHeatmap() {
       });
       const s = SLICES[xi];
       rect.addEventListener("mousemove", (ev) => {
-        showTT(ev, `t = ${s.t_ms.toFixed(1)} ms`, [
+        showTT(ev, `t = ${formatMs(s.t_ms)} ms`, [
           ["Latency range", `${fmtNs(yLo)} – ${fmtNs(yHi)}`],
           ["Samples", `${fmtInt(c)} (${s.calls ? ((c / s.calls) * 100).toFixed(2) : "0"}%)`],
         ]);
@@ -1668,7 +1685,7 @@ function renderHeatmap() {
   for (let i = 0; i <= steps; ++i) {
     const idx = Math.round((nX - 1) * i / (steps || 1));
     const x = pad.l + (idx + 0.5) * cw;
-    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, `${SLICES[idx].t_ms.toFixed(0)} ms`));
+    svg.appendChild(el("text", { x, y: pad.t + ph + 18, fill: "#a6b5cc", "font-size": 11, "text-anchor": "middle" }, `${formatMs(SLICES[idx].t_ms)} ms`));
   }
   for (let p = logLo; p <= logHi; p += Math.max(.5, Math.ceil((logHi-logLo)/4)/2)) {
     const f = (p - logLo) / Math.max(1e-6, logHi - logLo);
@@ -1692,7 +1709,7 @@ function renderTable() {
   const tb = document.createElement("tbody");
   SLICES.forEach((s) => {
     const tr = document.createElement("tr");
-    [s.t_ms.toFixed(1), fmtInt(s.calls), fmtNs(s.min_ns), fmtNs(s.p50_ns), fmtNs(s.p90_ns), fmtNs(s.p99_ns), fmtNs(s.p999_ns), fmtNs(s.max_ns)]
+    [formatMs(s.t_ms), fmtInt(s.calls), fmtNs(s.min_ns), fmtNs(s.p50_ns), fmtNs(s.p90_ns), fmtNs(s.p99_ns), fmtNs(s.p999_ns), fmtNs(s.max_ns)]
       .forEach((txt) => { const td = document.createElement("td"); td.textContent = txt; tr.appendChild(td); });
     tb.appendChild(tr);
   });

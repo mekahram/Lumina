@@ -40,6 +40,7 @@ int main() {
     c.max_stack_depth = 2;
     c.memory_limit = 100;
     CHECK(!lat::initialize(c));
+    CHECK(lat::last_error() == lat::ErrorCode::MemoryLimitExceeded);
     c.memory_limit = 100000;
     CHECK(lat::initialize(c));
     CHECK(lat::profiler::storage_bytes() <= c.memory_limit);
@@ -47,16 +48,13 @@ int main() {
     CHECK(lat::profiler::start());
     CHECK(!lat::profiler::start());
     CHECK(!lat::profiler::save("bad.json"));
-    {
-        LAT_SCOPE("warmup");
-    }
+    CHECK(lat::last_error() == lat::ErrorCode::InvalidState);
+    { LAT_SCOPE("warmup"); }
     lat::profiler::reset();
     {
         LAT_SCOPE("crosses_pause");
         lat::profiler::pause();
-        {
-            LAT_SCOPE("hidden");
-        }
+        { LAT_SCOPE("hidden"); }
         lat::profiler::resume();
     }
     forbid_allocations = true;
@@ -80,7 +78,10 @@ int main() {
         LAT_SCOPE("work");
     }).join();
     lat::profiler::stop();
+    CHECK(!lat::profiler::save(""));
+    CHECK(lat::last_error() == lat::ErrorCode::IoError);
     CHECK(lat::profiler::save("trace-test.json"));
+    CHECK(lat::last_error() == lat::ErrorCode::Success);
     CHECK(lat::profiler::save("trace-test.lat"));
     auto data = saved();
 #ifdef LAT_REALTIME_SAFE
@@ -92,11 +93,18 @@ int main() {
         CHECK(data.find(key) != std::string::npos);
     for (auto key : {"warmup", "crosses_pause", "hidden"})
         CHECK(data.find(key) == std::string::npos);
+    std::string prefix(62, 'a');
+    CHECK(lat::set_thread_name((prefix + "\xc5\x9f").c_str()));
     CHECK(lat::profiler::start());
-    {
-        LAT_SCOPE("second");
-    }
+    { LAT_SCOPE("second"); }
     lat::profiler::stop();
     CHECK(lat::profiler::save("trace-second.json"));
+    CHECK(lat::profiler::save("trace-second.lat"));
+    for (auto path : {"trace-second.json", "trace-second.lat"}) {
+        std::ifstream file(path, std::ios::binary);
+        std::ostringstream bytes;
+        bytes << file.rdbuf();
+        CHECK(bytes.str().find("\"name\":\"" + prefix + "\"") != std::string::npos);
+    }
     return 0;
 }

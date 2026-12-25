@@ -1,5 +1,6 @@
 // Optional bounded recorder. Link lat::trace for manual scopes or use Mode B.
 #pragma once
+#include "error.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +8,7 @@
 
 namespace lat {
 
+/// Capacity limits for a bounded session. memory_limit counts recorder arrays in bytes.
 struct Config {
     std::size_t max_threads = 8;
     std::size_t max_functions = 128;  // per thread, including budget variants
@@ -17,16 +19,24 @@ struct Config {
 
 // Control operations run on one coordinator. Initialize, start, reset and save
 // require quiescent workers. Prepare each worker before real-time processing.
+/// Allocate bounded recording buffers. Inspect last_error() on failure.
 bool initialize(Config config = {});
+/// Register the caller and copy a UTF-8 prefix of at most 63 bytes.
 bool set_thread_name(const char* name) noexcept;
 
 namespace profiler {
+/// Begin a fresh capture on the coordinator. Workers must be quiescent.
 bool start();
+/// Pause recording and invalidate open spans.
 void pause() noexcept;
+/// Resume a paused session in a new epoch.
 void resume() noexcept;
+/// Clear samples with workers quiescent and preserve the current recording state.
 void reset();
+/// End this capture. Join workers before exporting it.
 void stop() noexcept;
 bool running() noexcept;
+/// Export a paused or stopped capture to JSON or LAT1.
 bool save(const std::string& path);
 std::size_t storage_bytes() noexcept;
 
@@ -63,11 +73,11 @@ struct MetricSpan {
 
 // Mode B supplies its own symbol resolver. Only the export path invokes it.
 using Resolver = std::string (*)(void*);
-bool hook(void* fn, bool entering, Resolver resolver) noexcept;
+bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark = 0) noexcept;
 bool managed() noexcept;
 }  // namespace detail
 
-// Names are borrowed until save(). Use string literals or other stable storage.
+/// Record a bounded span with a borrowed name. Keep the name alive until export.
 class Scope {
     detail::Token token_;
 

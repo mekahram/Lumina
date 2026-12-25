@@ -1,9 +1,10 @@
 // Thread-local counter windows. Start and stop from the same thread.
 #pragma once
+#include "detail/platform.hpp"
 #include "cpu.hpp"
 #include "trace.hpp"
 #include <cstdint>
-#if defined(__linux__)
+#if defined(LAT_PLATFORM_LINUX)
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
 #include <sys/ioctl.h>
@@ -12,6 +13,7 @@
 
 namespace lat {
 enum class Counter { cycles, instructions, cache_misses, branch_misses };
+/// Raw count and optional kernel timing metadata. Check valid before use.
 struct CounterValue {
     std::uint64_t count = 0;
     std::uint64_t enabled_ns = 0, running_ns = 0;
@@ -23,6 +25,7 @@ struct CounterValue {
     }
 };
 
+/// Measure one counter on the calling thread or use a monotonic BSP reader.
 class HardwareCounter {
 public:
     // BSP adapters return a monotonically increasing, extended counter value.
@@ -38,7 +41,7 @@ public:
     bool start() noexcept {
         if (active_) return false;
         if (reader_) return active_ = reader_(event_, initial_);
-#if defined(__linux__)
+#if defined(LAT_PLATFORM_LINUX)
         perf_event_attr attr{};
         attr.size = sizeof(attr);
         attr.type = PERF_TYPE_HARDWARE;
@@ -66,7 +69,7 @@ public:
             return false;
         }
         active_ = true;
-#elif defined(_WIN32)
+#elif defined(LAT_PLATFORM_WINDOWS)
         active_ =
             event_ == Counter::cycles && ::QueryThreadCycleTime(::GetCurrentThread(), &initial_);
 #endif
@@ -81,13 +84,13 @@ public:
             if (!reader_(event_, last) || last < initial_) return {};
             return {last - initial_, 0, 0, true};
         }
-#if defined(__linux__)
+#if defined(LAT_PLATFORM_LINUX)
         std::uint64_t data[3]{};
         const bool ok = ::ioctl(fd_, PERF_EVENT_IOC_DISABLE, 0) == 0 &&
                         ::read(fd_, data, sizeof(data)) == static_cast<ssize_t>(sizeof(data));
         ::close(fd_);
         if (ok && data[2]) return {data[0], data[1], data[2], true};
-#elif defined(_WIN32)
+#elif defined(LAT_PLATFORM_WINDOWS)
         if (::QueryThreadCycleTime(::GetCurrentThread(), &last) && last >= initial_)
             return {last - initial_, 0, 0, true};
 #endif
@@ -99,7 +102,7 @@ private:
     Reader reader_;
     std::uint64_t initial_ = 0;
     bool active_ = false;
-#if defined(__linux__)
+#if defined(LAT_PLATFORM_LINUX)
     int fd_ = -1;
 #endif
 };

@@ -118,6 +118,7 @@ target_link_libraries(app PRIVATE lat::lat)
 |---|---|---|
 | `LAT_BUILD_INSTRUMENT` | `<dlfcn.h>` veya `<symLib.h>` varsa `ON`, yoksa `OFF` | Mod B (`lat::instrument`) statik kütüphanesini derle |
 | `LAT_BUILD_TRACE` | İlk yapılandırmada `LAT_BUILD_INSTRUMENT` değeri | Oturum kaydı ve metrikler için `lat::trace` hedefini derler |
+| `LAT_INSTRUMENT_MAX_THREADS` | `0` | Klasik Mod B kayıt alanı sayısını sınırlar. Sıfır, gerektiğinde yeni alan açar. Biten iş parçacığının alanı tekrar kullanılabilir. |
 | `LAT_REALTIME_SAFE` | `OFF` | Oturum kaydını etkinleştirir, çalışanların kaydını zorunlu tutar ve klasik Mod B kancalarını oturum dışında devre dışı bırakır |
 | `LAT_INSTRUMENT_EXCLUDE_STDLIB` | Derleyici dosya dışlamayı destekliyorsa `ON`, aksi halde `OFF` | Standart kütüphanenin Mod B ölçüm maliyetini azalt ve rapordan gizle |
 | `LAT_INSTRUMENT_CLANG_STDLIB_WRAPPERS` | `ON` | Clang'da `EXCLUDE_STDLIB ON` seçilen hedefler için ara başlıklar üret |
@@ -335,7 +336,7 @@ cmake --install build-vx --prefix /path/to/vx-sysroot
     bulunmadığı hedeflerde task girişinde `if (!lat::pin_to_cpu(2)) return ERROR;`
     gibi bir kontrolü kalibrasyondan önce yap. [CPU sabitleme](architecture.md#cpu-sabitleme)
     ayarı task çalıştığı sürece geçerlidir.
-- **Mod B (`src/instrument.cpp`):**
+- **Mod B (`src/instrument.cpp` ve `src/symbols.cpp`):**
   - Araç zinciri `CMAKE_SYSTEM_NAME` değerini `VxWorks` olarak ayarladığında `lat::instrument`, `CMAKE_DL_LIBS` içindeki kütüphaneleri uygulamaya veya kurulu CMake paketine eklemez.
   - DKM'de `<symLib.h>` + `<sysSymTbl.h>` algılanır ve `symFind(sysSymTbl, &desc)` ile sembol isimleri çözülür.
   - Dinamik RTP'de `<dlfcn.h>` (`dladdr`), statik RTP / sembolsüz hedeflerde ham adres (`?? 0x...`) basılır ve [çevrimdışı çözülebilir](#çevrimdışı-sembol-çözümleme).

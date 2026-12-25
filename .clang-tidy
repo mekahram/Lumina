@@ -1,0 +1,12 @@
+Checks: >
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  bugprone-dangling-handle,
+  bugprone-use-after-move,
+  bugprone-sizeof-expression,
+  performance-for-range-copy,
+  performance-unnecessary-copy-initialization
+WarningsAsErrors: 'clang-analyzer-core.*,bugprone-*'
+HeaderFilterRegex: '.*(include/lat|src)/.*'
+FormatStyle: file

@@ -9,7 +9,7 @@
 Ölçüm kodunun kendisi ölçtüğü işi bozmamalıdır:
 1. **Ham tick kaydı:** Ölçüm döngüsü içinde `double` / bölme / `ns` dönüşümü yapılmaz; ham CPU sayaç farkı (`ticks_t`) kaydedilir, `ns` dönüşümü yalnızca raporlama anında yapılır.
 2. **Sıcak yolda sıfır `new`:** `Histogram<S>` ve `TimeSeries<S>` belleklerini ölçümden önce sabit boyutta ayırır.
-3. **Kilit ve false-sharing yok:** Çok thread'li profillemede (`LAT_SCOPE` ve Mod B) her thread yalnızca kendi `thread_local` histogramlarına yazar; birleştirme (`merge`) rapor anında yapılır.
+3. **İş parçacığı başına kayıt.** Klasik Mod A, çalışan çıkarken histogramları ortak toplamda birleştirir. Klasik Mod B, biten çalışanın çağrı yığınını sıfırlar ve birikmiş histogramları ile çağrı yollarını koruyarak alanı yeniden kullanır. Her alan en fazla 4096 fonksiyon ve 4096 ayrı yol tutar. Sınırlı oturum kaydedicisi çalışan alanlarını yeni bir `initialize()` çağrısına kadar korur.
 4. **Karamsar (conservative) raporlama:**
    - Yüzdelikler kovanın **üst sınırını** (`highest_of`) döner; gecikme asla olduğundan iyi gösterilmez.
    - Saat vergisi düzeltmesinde `p50` değil **`min`** çıkarılır; vergi altında kalan örnekler sıfıra kırpılır. Profil toplamında bu örnekler diğer çağrıların süresinden düşülmez. Vergi 256 tick veya üzerindeyse ve minimum ölçümü aşıyorsa, ham örnekler tek tek saklanmadığından toplam ve ortalama için kova üst sınırları kullanılır. Bu sınırlar gözlenen maksimumu aşmaz.
@@ -30,6 +30,9 @@
 | `include/lat/rate.hpp` | Coordinated Omission: `run_at_rate` (`service` vs `response`) | `record_corrected` ile geçmiş veri kurtarma |
 | `include/lat/timeseries.hpp` | Zaman-dilimli gecikme kaydı (Time Series & 2D Heatmap) | `Histogram<4>` ≈ 7.8 KB/dilim |
 | `include/lat/export.hpp` | CSV ve JSON dışa aktarım (`LAT_OUTPUT`, `profile_save`) | 0 ns'ye kırpılan kovalar JSON'da birleştirilir |
+| `src/trace.cpp` ve `src/trace_internal.hpp` | Oturum kaydı ve sabit kapasiteli tablolar | `Config::memory_limit` |
+| `src/trace_export.cpp` | JSON ve LAT1 yazımı | Çalışanlar beklerken dışa aktarılır |
+| `src/symbols.cpp` | Sembol çözümleme ve ad alanı filtreleri | Rapor sırasında çalışır |
 | `src/instrument.cpp` | Mod B: `-finstrument-functions` kancaları + `LAT_FLAMEGRAPH` | Exclusive `self_ticks` + O(1) yığın yolu tablosu |
 
 ---

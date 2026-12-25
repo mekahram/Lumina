@@ -1,58 +1,15 @@
-#include <lat/trace.hpp>
+#include "trace_internal.hpp"
 #include <lat/cpu.hpp>
-#include <lat/export.hpp>
+#include <algorithm>
 #include <lat/overhead.hpp>
 #include <atomic>
-#include <fstream>
-#include <sstream>
+#include <cstring>
 #include <memory>
 #include <new>
 
 namespace lat {
 namespace {
-using profiler::detail::Kind;
-using profiler::detail::Resolver;
-using profiler::detail::Token;
-
-struct Slot {
-    const char* name = nullptr;
-    const void* fn = nullptr;
-    Kind kind{};
-    std::uint64_t budget = 0, violations = 0, sum = 0;
-    std::uint64_t interval_min = UINT64_MAX, interval_max = 0;
-    Histogram<3> hist;
-};
-struct Event {
-    ticks_t start = 0, end = 0;
-    std::uint64_t value = 0;
-    std::size_t slot = 0, depth = 0;
-    int cpu = -1, end_cpu = -1;
-};
-struct Frame {
-    Event event;
-    Event* output = nullptr;
-};
-struct alignas(64) Lane {
-    char name[64]{};
-    Slot* slots = nullptr;
-    Event* events = nullptr;
-    Frame* stack = nullptr;
-    std::size_t depth = 0, used = 0, functions = 0;
-    std::uint64_t epoch = 0, dropped = 0, overflow = 0, migrations = 0;
-    Resolver resolver = nullptr;
-};
-struct Recorder {
-    Config config;
-    TickConverter clock{1.0};
-    ticks_t origin = 0;
-    std::size_t bytes = 0;
-    double overhead = 0;
-    std::unique_ptr<Lane[]> lanes;
-    std::unique_ptr<Frame[]> frames;
-    std::unique_ptr<Slot[]> slots;
-    std::unique_ptr<Event[]> events;
-    std::atomic<std::size_t> claimed{0}, rejected{0};
-};
+using namespace recording;
 Recorder recorder;
 std::uint64_t generation = 0;
 // Odd epochs record, even epochs ignore hooks. A transition invalidates every
@@ -136,10 +93,11 @@ void clear_capture() {
 
 bool initialize(Config c) {
     Control guard;
-    if (!stopped || !c.max_threads || !c.max_functions || !c.max_stack_depth ||
-        !c.events_per_thread || c.max_threads > UINT32_MAX || c.max_functions > UINT32_MAX ||
+    if (!stopped) return detail::result(ErrorCode::InvalidState);
+    if (!c.max_threads || !c.max_functions || !c.max_stack_depth || !c.events_per_thread ||
+        c.max_threads > UINT32_MAX || c.max_functions > UINT32_MAX ||
         c.max_stack_depth > UINT32_MAX)
-        return false;
+        return detail::result(ErrorCode::InvalidConfig);
     std::size_t remaining = c.memory_limit;
     auto reserve = [&](std::size_t n, std::size_t bytes) {
         if (n > remaining / bytes / c.max_threads) return false;
@@ -148,13 +106,13 @@ bool initialize(Config c) {
     };
     if (!reserve(1, sizeof(Lane)) || !reserve(c.max_functions, sizeof(Slot)) ||
         !reserve(c.max_stack_depth, sizeof(Frame)) || !reserve(c.events_per_thread, sizeof(Event)))
-        return false;
+        return detail::result(ErrorCode::MemoryLimitExceeded);
     std::unique_ptr<Lane[]> lanes(new (std::nothrow) Lane[c.max_threads]{});
     std::unique_ptr<Slot[]> slots(new (std::nothrow) Slot[c.max_threads * c.max_functions]{});
     std::unique_ptr<Event[]> events(new (std::nothrow)
                                         Event[c.max_threads * c.events_per_thread]{});
     std::unique_ptr<Frame[]> frames(new (std::nothrow) Frame[c.max_threads * c.max_stack_depth]{});
-    if (!lanes || !slots || !events || !frames) return false;
+    if (!lanes || !slots || !events || !frames) return detail::result(ErrorCode::AllocationFailed);
     for (std::size_t i = 0; i < c.max_threads; ++i) {
         lanes[i].slots = slots.get() + i * c.max_functions;
         lanes[i].events = events.get() + i * c.events_per_thread;
@@ -172,15 +130,24 @@ bool initialize(Config c) {
     r.frames = std::move(frames);
     r.claimed.store(0);
     ++generation;
-    return true;
+    return detail::result();
 }
 
 bool set_thread_name(const char* name) noexcept {
     Control guard;
+    if (!generation) return detail::result(ErrorCode::InvalidState);
+    if (!name) return detail::result(ErrorCode::InvalidConfig);
     Lane* lane = acquire(true);
-    if (!lane || !name) return false;
-    std::snprintf(lane->name, sizeof(lane->name), "%s", name);
-    return true;
+    if (!lane) return detail::result(ErrorCode::ThreadLimitExceeded);
+    // If the first omitted byte is a UTF-8 continuation, omit the whole character.
+    std::size_t n = 0;
+    while (n < sizeof(lane->name) - 1 && name[n])
+        ++n;
+    while (n && (static_cast<unsigned char>(name[n]) & 0xc0) == 0x80)
+        --n;
+    std::memcpy(lane->name, name, n);
+    lane->name[n] = 0;
+    return detail::result();
 }
 
 namespace profiler {
@@ -199,12 +166,13 @@ detail::MetricSpan::~MetricSpan() {
 
 bool start() {
     Control guard;
-    if (!stopped || (!generation && !initialize())) return false;
-    if (!acquire(true)) return false;
+    if (!stopped) return lat::detail::result(ErrorCode::InvalidState);
+    if (!generation && !initialize()) return false;
+    if (!acquire(true)) return lat::detail::result(ErrorCode::ThreadLimitExceeded);
     clear_capture();
     stopped = false;
     epoch.fetch_add(1);
-    return true;
+    return lat::detail::result();
 }
 bool running() noexcept {
     return (epoch.load(std::memory_order_acquire) & 1) != 0;
@@ -252,6 +220,7 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) n
     }
     auto& f = lane->stack[depth];
     auto slot = find_slot(*lane, name, fn, kind, budget);
+    f.fn = fn;
     f.output = nullptr;
     if (slot < recorder.config.max_functions && lane->used < recorder.config.events_per_thread) {
         f.output = &lane->events[lane->used++];
@@ -267,8 +236,10 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) n
 void leave(Token token, std::uint64_t value) noexcept {
     if (!token.epoch || token.epoch != epoch.load(std::memory_order_acquire)) return;
     auto* lane = local;
-    if (!lane || lane->epoch != token.epoch || lane->depth != token.depth + 1) return;
-    --lane->depth;
+    if (!lane || lane->epoch != token.epoch || lane->depth <= token.depth) return;
+    // A manual RAII span can also close across missing compiler exits.
+    // Skipped events retain end == 0 and are reported as incomplete.
+    lane->depth = token.depth;
     if (token.depth >= recorder.config.max_stack_depth) return;
     auto& frame = lane->stack[token.depth];
     auto& event = frame.event;
@@ -302,19 +273,35 @@ bool managed() noexcept {
     return generation != 0;
 #endif
 }
-bool hook(void* fn, bool entering, Resolver resolver) noexcept {
+bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark) noexcept {
     if (control) return true;
     if (!managed()) return false;
     if (!running()) return true;
     if (entering) {
+        // Only compiler frames have physical stack markers. A live manual
+        // scope is a boundary. Unwound events remain incomplete on export.
+        if (mark && local && local_generation == generation && local->epoch == epoch.load()) {
+            while (local->depth && local->depth <= recorder.config.max_stack_depth) {
+                const auto& top = local->stack[local->depth - 1];
+                if (!top.fn || top.stack_mark > mark) break;
+                --local->depth;
+            }
+        }
         auto t = enter(nullptr, 0, Kind::function, fn);
-        if (t.epoch) local->resolver = resolver;
+        if (t.epoch) {
+            local->resolver = resolver;
+            if (t.depth < recorder.config.max_stack_depth) local->stack[t.depth].stack_mark = mark;
+        }
     } else if (local && local_generation == generation && local->epoch == epoch.load() &&
                local->depth) {
         auto d = local->depth - 1;
         if (d < recorder.config.max_stack_depth) {
-            auto index = local->stack[d].event.slot;
-            if (index < recorder.config.max_functions && local->slots[index].fn != fn) return true;
+            // Clang may omit exit hooks on exception paths. Recover at the
+            // nearest matching caller without crossing a live manual scope.
+            while (local->stack[d].fn != fn) {
+                if (!local->stack[d].fn || !d) return true;
+                --d;
+            }
         }
         leave({local->epoch, d});
     }
@@ -325,115 +312,9 @@ bool hook(void* fn, bool entering, Resolver resolver) noexcept {
 }  // namespace lat
 
 namespace lat::profiler {
-namespace {
-void number(std::ostream& out, std::uint64_t value, unsigned width) {
-    for (unsigned i = 0; i < width; ++i)
-        out.put(static_cast<char>((value >> (8 * i)) & 255));
-}
-std::string quote(const std::string& name) {
-    return "\"" + lat::detail::json_escape(name) + "\"";
-}
-std::uint64_t ns(ticks_t ticks) {
-    return static_cast<std::uint64_t>(recorder.clock.to_ns(ticks));
-}
-}  // namespace
-
 bool save(const std::string& path) {
     Control guard;
-    if (!generation || running()) return false;
-    const bool binary = path.size() >= 4 && path.compare(path.size() - 4, 4, ".lat") == 0;
-    auto& r = recorder;
-    const auto threads = std::min(r.claimed.load(), r.config.max_threads);
-    std::ostringstream meta;
-    meta.imbue(std::locale::classic());
-    meta << "{\"mode\":\"trace\",\"version\":1,\"clock\":" << quote(Clock::name)
-         << ",\"resolution_ns\":" << r.clock.to_ns(1.0) << ",\"overhead_ns\":" << r.overhead
-         << ",\"storage_bytes\":" << r.bytes << ",\"rejected\":" << r.rejected.load()
-         << ",\"threads\":[";
-    const char* kinds[] = {"scope",   "function", "period", "allocation",
-                           "release", "lock",     "sample", "counter"};
-    std::vector<bool> visible(threads * r.config.max_functions);
-    for (std::size_t i = 0; i < threads; ++i) {
-        auto& lane = r.lanes[i];
-        if (i) meta << ',';
-        std::size_t unfinished = 0;
-        for (std::size_t j = 0; j < lane.used; ++j)
-            unfinished += lane.events[j].end == 0;
-        meta << "{\"id\":" << i << ",\"name\":" << quote(lane.name)
-             << ",\"dropped\":" << lane.dropped << ",\"overflow\":" << lane.overflow
-             << ",\"incomplete\":" << unfinished << ",\"migrations\":" << lane.migrations
-             << ",\"entries\":[";
-        bool first = true;
-        for (std::size_t j = 0; j < r.config.max_functions; ++j) {
-            auto& s = lane.slots[j];
-            auto& h = s.hist;
-            if (!h.count()) continue;
-            std::string name = s.name ? s.name : lane.resolver(const_cast<void*>(s.fn));
-            if (name.empty()) continue;
-            visible[i * r.config.max_functions + j] = true;
-            if (!first) meta << ',';
-            first = false;
-            meta << "{\"id\":" << j << ",\"name\":" << quote(name)
-                 << ",\"kind\":" << quote(kinds[static_cast<unsigned>(s.kind)])
-                 << ",\"budget_ns\":" << s.budget << ",\"violations\":" << s.violations
-                 << ",\"value\":" << s.sum << ",\"calls\":" << h.count()
-                 << ",\"total_ns\":" << h.total() << ",\"min_ns\":" << h.min()
-                 << ",\"p50_ns\":" << h.percentile(50) << ",\"p99_ns\":" << h.percentile(99)
-                 << ",\"max_ns\":" << h.max();
-            if (s.kind == Kind::period)
-                meta << ",\"interval_min_ns\":" << s.interval_min
-                     << ",\"interval_max_ns\":" << s.interval_max;
-            meta << '}';
-        }
-        meta << "]}";
-    }
-    meta << ']';
-    std::ofstream out(path, std::ios::binary);
-    out.imbue(std::locale::classic());
-    if (!out) return false;
-    if (binary) {
-        meta << '}';
-        const auto header = meta.str();
-        out.write("LAT1", 4);
-        number(out, header.size(), 8);
-        out << header;
-    } else {
-        out << meta.str() << ",\"events\":[";
-    }
-    bool first = true;
-    for (std::size_t i = 0; i < threads; ++i) {
-        auto& lane = r.lanes[i];
-        // Process hidden and interrupted frames too. A hidden sibling closes
-        // the preceding branch before its own visible children are emitted.
-        std::vector<std::size_t> ancestors;
-        for (std::size_t j = 0; j < lane.used; ++j) {
-            const auto& e = lane.events[j];
-            while (!ancestors.empty() && ancestors.back() >= e.depth)
-                ancestors.pop_back();
-            if (!e.end || !visible[i * r.config.max_functions + e.slot]) continue;
-            const auto depth = ancestors.size();
-            ancestors.push_back(e.depth);
-            auto start = ns(e.start > r.origin ? e.start - r.origin : 0);
-            auto duration = ns(e.end > e.start ? e.end - e.start : 0);
-            if (binary) {
-                number(out, i, 4);
-                number(out, e.slot, 4);
-                number(out, start, 8);
-                number(out, duration, 8);
-                number(out, depth, 4);
-                number(out, e.cpu, 4);
-                number(out, e.end_cpu, 4);
-                number(out, e.value, 8);
-            } else {
-                if (!first) out << ',';
-                first = false;
-                out << '[' << i << ',' << e.slot << ',' << start << ',' << duration << ',' << depth
-                    << ',' << e.cpu << ',' << e.end_cpu << ',' << e.value << ']';
-            }
-        }
-    }
-    if (!binary) out << "]}";
-    out.close();
-    return !out.fail();
+    if (!generation || running()) return lat::detail::result(ErrorCode::InvalidState);
+    return recording::write_capture(recorder, path);
 }
 }  // namespace lat::profiler

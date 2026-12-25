@@ -1,4 +1,4 @@
-// lat/report.hpp — histogramı insan okunur tabloya çevirir (soğuk yol).
+// Console summaries for latency histograms.
 #pragma once
 
 #include <cstdio>
@@ -7,12 +7,13 @@
 
 namespace lat {
 
+/// Sample count and latency distribution in nanoseconds.
 struct Summary {
     std::uint64_t count;
     double min_ns, mean_ns, p50_ns, p90_ns, p99_ns, p999_ns, p9999_ns, max_ns;
 };
 
-// Histogram tick tutuyor; burada ns'ye çeviriyoruz.
+/// Convert histogram statistics to nanoseconds.
 template <unsigned S> Summary summarize(const Histogram<S>& h, const TickConverter& conv) {
     return Summary{h.count(),
                    conv.to_ns(h.min()),

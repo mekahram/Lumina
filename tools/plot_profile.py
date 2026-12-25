@@ -62,6 +62,9 @@ def load_datasets(paths: list, only=None, source_options=None) -> list:
                 "ghz": data.get("ghz", 0.0),
                 "overhead_ns": data.get("overhead_ns", 0.0),
                 "hook_tax_ns": data.get("hook_tax_ns", 0.0),
+                "rejected": data.get("rejected", 0),
+                "dropped": data.get("dropped", 0),
+                "dropped_stacks": data.get("dropped_stacks", 0),
             },
             "entries": entries,
         })
@@ -146,8 +149,8 @@ def compute_diff(base_ds: dict, cand_ds: dict, metric: str = "99") -> list:
             continue
         bv = be["mean_ns"] if metric == "mean" else be["percentiles_ns"].get(metric, 0.0)
         cv = ce["mean_ns"] if metric == "mean" else ce["percentiles_ns"].get(metric, 0.0)
-        speedup = (bv / cv) if cv > 0 else 1.0
-        pct = ((cv - bv) / bv * 100.0) if bv > 0 else 0.0
+        speedup = bv / cv if cv > 0 else None
+        pct = (cv - bv) / bv * 100.0 if bv > 0 else None
         rows.append({
             "name": be["name"],
             "base": bv,
@@ -350,12 +353,13 @@ def _draw_diff(ax, base_ds: dict, cand_ds: dict, metric: str, limit=None):
 
     truncated = limit and len(rows) > limit
     if truncated:
-        rows = sorted(rows, key=lambda r: abs(r["pct_change"]), reverse=True)[:limit]
+        rows = sorted(rows, key=lambda r: abs(r["pct_change"] or 0), reverse=True)[:limit]
     y_pos = list(range(len(rows)))
     labels = [_short(r["name"]) for r in rows]
-    log_vals = [math.log2(max(0.05, r["speedup"])) for r in rows]
-    colors = ["#60bcff" if r["speedup"] >= 1.03 else "#ff5362" if r["speedup"] <= 0.97 else "#8493ad"
-              for r in rows]
+    # Zero and undefined ratios have no finite position on a log scale.
+    log_vals = [math.log2(r["speedup"]) if r["speedup"] else 0 for r in rows]
+    colors = ["#60bcff" if r["base"] > 1.03 * r["cand"] else
+              "#ff5362" if r["base"] < 0.97 * r["cand"] else "#8493ad" for r in rows]
 
     ax.barh(y_pos, log_vals, color=colors, alpha=0.85)
     ax.axvline(0.0, color="#475569", linestyle="--", linewidth=1.2)
@@ -363,7 +367,9 @@ def _draw_diff(ax, base_ds: dict, cand_ds: dict, metric: str, limit=None):
     ax.set_xlim(-max_abs * 1.85, max_abs * 1.85)
 
     for y, lv, r in zip(y_pos, log_vals, rows):
-        txt = f"{r['speedup']:.5g}× ({r['pct_change']:+.3g}%)"
+        ratio = "N/A" if r["speedup"] is None else f"{r['speedup']:.5g}×"
+        change = "N/A" if r["pct_change"] is None else f"{r['pct_change']:+.3g}%"
+        txt = "Both 0 ns" if r["base"] == r["cand"] == 0 else f"{ratio} ({change})"
         ha = "left" if lv >= 0 else "right"
         pad = 0.04 * max_abs * (1 if lv >= 0 else -1)
         ax.text(lv + pad, y, txt, va="center", ha=ha, fontsize=8.5, fontweight="bold")

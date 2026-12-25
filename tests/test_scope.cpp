@@ -55,6 +55,12 @@ int main() {
         t.join();
     CHECK(count_of("tiny") == 1500 + 40000);
 
+    const auto before = lat::profile_storage();
+    CHECK(before.active_threads == 1 && before.retained_slots == 2);
+    for (int i = 0; i < 64; ++i)
+        std::thread(tiny).join();
+    CHECK(lat::profile_storage().storage_bytes == before.storage_bytes);
+    CHECK(count_of("tiny") == 41564);
     lat::profile_reset();
     CHECK(count_of("tiny") == 0);
 

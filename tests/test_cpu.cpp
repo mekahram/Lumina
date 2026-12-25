@@ -78,6 +78,9 @@ static void test_environment(int cpu) {
 int main() {
     CHECK(!lat::reserve_cpu(-1) && !lat::unreserve_cpu(-1));
     CHECK(!lat::reserve_and_pin_cpu(-1));
+    CHECK(lat::last_error() == lat::ErrorCode::InvalidCpu);
+    std::thread([] { CHECK(lat::last_error() == lat::ErrorCode::Success); }).join();
+    CHECK(lat::last_error() == lat::ErrorCode::InvalidCpu);
     CHECK(!lat::is_cpu_reserved(-1));
 #if defined(__linux__)
     CHECK(lat::detail::cpu_list_contains("0-3,5,7-9", 8));
@@ -91,6 +94,7 @@ int main() {
     CHECK(!lat::supports_cpu_reservation());
     lat::ScopedCpuReservation unsupported(3);
     CHECK(!unsupported.valid());
+    CHECK(lat::last_error() == lat::ErrorCode::UnsupportedPlatform);
 #endif
     CHECK(!lat::pin_to_cpu(-1));
     CHECK(!lat::pin_to_cpu(INT_MAX));

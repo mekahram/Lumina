@@ -4,8 +4,8 @@
 #include <cstdio>
 
 namespace lat {
-// One non-reentrant producer per buffer. Drain only after stopping the source.
 // Compile the callback without function instrumentation, including in Mode B.
+/// Bounded stack samples for a single non-reentrant producer. Stop it before draining.
 template <std::size_t Capacity, std::size_t Depth = 1> class SampleBuffer {
     static_assert(Capacity && Depth, "Sample buffer dimensions must be positive");
     struct Sample {

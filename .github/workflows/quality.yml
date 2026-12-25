@@ -1,0 +1,71 @@
+name: Quality
+
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [ 'address,undefined', 'thread' ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure sanitizers
+        run: |
+          cmake -S . -B checks -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLAT_BUILD_EXAMPLES=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all -fno-omit-frame-pointer"
+      - name: Exercise recorder and worker lifetimes
+        run: |
+          cmake --build checks -j 4 --target test_scope test_instrument test_trace test_metrics test_cpu_reservation test_trace_hooks test_release test_calibration
+          ctest --test-dir checks --output-on-failure -R '^(scope|instrument|trace|metrics|cpu_reservation|trace_hooks|release_timing|calibration_isolation)$'
+      - name: Exercise benchmark references and time series
+        if: matrix.sanitizer != 'thread'
+        run: |
+          cmake --build checks -j 4 --target test_bench test_timeseries
+          ctest --test-dir checks --output-on-failure -R '^(bench|timeseries)$'
+
+  static-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang-format-18 clang-tidy-18 gcovr
+      - name: Check formatting
+        run: git ls-files -z '*.cpp' '*.hpp' | xargs -0 clang-format-18 --dry-run -Werror
+      - name: Check standalone headers and runtime
+        run: |
+          cmake -S . -B checks -DLAT_BUILD_EXAMPLES=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=--coverage -DLAT_INSTRUMENT_MAX_THREADS=1
+          cmake --build checks --target lat_check_headers -j 4
+          clang-tidy-18 -p checks src/*.cpp tests/test_scope.cpp tests/test_cpu.cpp
+      - name: Run coverage with one classic Mode B worker slot
+        run: |
+          cmake --build checks -j 4
+          ctest --test-dir checks --output-on-failure -R '^(cpu|cpu_reservation|scope|trace|metrics|timepoint|instrument|trace_hooks|release_timing|calibration_isolation|trace_reports|histogram|timeseries)$'
+          gcovr --root . --filter 'include/lat/' --filter 'src/' --print-summary --html-details checks/coverage.html checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpp-coverage
+          path: checks/coverage.*
+
+  overhead:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+      - name: Compare interleaved benchmark runs
+        run: |
+          g++ -std=c++17 -pthread -O3 -Ibaseline/include tests/overhead_probe.cpp -o before
+          g++ -std=c++17 -pthread -O3 -Iinclude tests/overhead_probe.cpp -o after
+          for i in 1 2 3 4 5; do
+            LAT_OUTPUT="before-$i.json" LAT_PIN_CPU=current ./before
+            LAT_OUTPUT="after-$i.json" LAT_PIN_CPU=current ./after
+          done
+          python3 tools/check_regression.py --baseline before-*.json --candidate after-*.json \
+            --metric p50 --max-regression 30 --tolerance-ns 10

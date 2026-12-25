@@ -1,29 +1,8 @@
-// lat/scope.hpp — Adım 4, Mod A: işaretlediğin yerleri hassas ölçmek.
-//
-//   void on_message(...) {
-//       LAT_FUNCTION();             // bu fonksiyonun tamamı
-//       ...
-//       { LAT_SCOPE("risk"); ... }  // sadece bu blok
-//   }
-//   ...
-//   lat::profile_report();          // program sonunda tablo
-//
-// Nasıl çalışıyor?
-//  1) Her LAT_SCOPE satırı, fonksiyon içi bir `static const int` ile isminden
-//     bir "slot" numarası alır. Bu sadece İLK geçişte olur (C++11 "magic
-//     static": thread-safe ve sonrasında maliyeti tek bir bayrak kontrolü).
-//  2) ScopeTimer bir RAII nesnesi: kurucuda start(), yıkıcıda stop() + record().
-//     Erken return ve exception'da bile ölçüm kapanır.
-//  3) Her thread KENDİ histogramlarına yazar (thread_local). Paylaşılan bir
-//     histograma yazsaydık atomic/kilit + cache-line ping-pong (false sharing)
-//     gerekirdi -> ölçüm, ölçtüğü şeyi bozardı. Rapor anında birleştiririz.
-//  4) LAT_DISABLE tanımlıysa makrolar tamamen boşalır: maliyet SIFIR.
-//
-// Not: bir thread'de bir slot ilk kez kullanıldığında 58 KB'lık histogram
-// ayrılır (bir kerelik). Gerçek ölçümden önce warm-up turu bunu da halleder.
-// Not: profile_report() thread'ler hâlâ yazarken çağrılmamalı (önce join).
+// Manual scopes resolve each static label once. Each worker records into a private
+// histogram allocated on first use. Warm up before collecting latency samples.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <memory>
@@ -33,6 +12,7 @@
 #include "clock.hpp"
 #include "cpu.hpp"
 #include "trace.hpp"
+#include "storage.hpp"
 #include "histogram.hpp"
 #include "overhead.hpp"
 #include "profile_report.hpp"
@@ -56,13 +36,12 @@ struct ScopeThreadData {
 class ScopeRegistry {
 public:
     static ScopeRegistry& get() {
-        // Kasıtlı olarak sızdırıyoruz (leak): statik yıkım sırasında hâlâ
-        // çalışan thread'ler varsa yok edilmiş bir nesneye yazmasınlar.
+        // Remain available through TLS teardown and static destruction.
         static ScopeRegistry* r = new ScopeRegistry;
         return *r;
     }
 
-    // Soğuk yol: isim -> slot. Aynı isim farklı yerlerde kullanılırsa aynı slot.
+    // Equal labels share a slot across call sites.
     int slot_for(const char* name) {
         std::lock_guard<std::mutex> lk(mu_);
         for (std::size_t i = 0; i < names_.size(); ++i)
@@ -76,12 +55,37 @@ public:
         return static_cast<int>(names_.size() - 1);
     }
 
-    // Her thread ilk kullanımda bir kez kayıt olur. Veri registry'ye ait:
-    // thread bitse bile ölçümleri kaybolmaz.
-    ScopeThreadData* register_thread() {
+    void register_thread(ScopeThreadData* thread) {
         std::lock_guard<std::mutex> lk(mu_);
-        threads_.push_back(std::make_unique<ScopeThreadData>());
-        return threads_.back().get();
+        threads_.push_back(thread);
+    }
+
+    void retire(ScopeThreadData* thread) {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (std::size_t i = 0; i < names_.size(); ++i) {
+            auto& source = thread->hist[i];
+            if (!source) continue;
+            auto& target = retired_.hist[i];
+            if (target)
+                target->merge(*source);
+            else
+                target = std::move(source);
+        }
+        threads_.erase(std::find(threads_.begin(), threads_.end(), thread));
+    }
+
+    StorageStats storage() {
+        std::lock_guard<std::mutex> lk(mu_);
+        StorageStats stats{threads_.size(), threads_.size() + 1};
+        auto count = [&](const ScopeThreadData& data) {
+            stats.storage_bytes += sizeof(data);
+            for (const auto& h : data.hist)
+                if (h) stats.storage_bytes += sizeof(*h);
+        };
+        count(retired_);
+        for (auto* t : threads_)
+            count(*t);
+        return stats;
     }
 
     std::vector<ProfileEntry> collect() {
@@ -89,6 +93,7 @@ public:
         std::vector<ProfileEntry> out;
         for (std::size_t s = 0; s < names_.size(); ++s) {
             auto merged = std::make_unique<Histogram<>>();
+            if (retired_.hist[s]) merged->merge(*retired_.hist[s]);
             for (auto& t : threads_)
                 if (t->hist[s]) merged->merge(*t->hist[s]);
             if (merged->count()) out.push_back({names_[s], std::move(merged)});
@@ -98,6 +103,8 @@ public:
 
     void reset() {
         std::lock_guard<std::mutex> lk(mu_);
+        for (auto& h : retired_.hist)
+            h.reset();
         for (auto& t : threads_)
             for (auto& h : t->hist)
                 if (h) h->reset();
@@ -106,14 +113,28 @@ public:
 private:
     std::mutex mu_;
     std::vector<std::string> names_;
-    std::vector<std::unique_ptr<ScopeThreadData>> threads_;
+    std::vector<ScopeThreadData*> threads_;
+    ScopeThreadData retired_;
 };
 
-inline Histogram<>& scope_hist(int slot) {
-    thread_local ScopeThreadData* td = ScopeRegistry::get().register_thread();
-    auto& h = td->hist[static_cast<std::size_t>(slot)];
+// Hooks from late static destructors must not access destroyed TLS.
+inline thread_local bool scope_retired = false;
+
+struct ScopeWorker {
+    std::unique_ptr<ScopeThreadData> data = std::make_unique<ScopeThreadData>();
+    ScopeWorker() { ScopeRegistry::get().register_thread(data.get()); }
+    ~ScopeWorker() {
+        scope_retired = true;
+        ScopeRegistry::get().retire(data.get());
+    }
+};
+
+inline void record_scope(int slot, ticks_t ticks) {
+    if (scope_retired || static_cast<unsigned>(slot) >= kMaxSlots) return;
+    thread_local ScopeWorker worker;
+    auto& h = worker.data->hist[static_cast<std::size_t>(slot)];
     if (!h) h = std::make_unique<Histogram<>>();
-    return *h;
+    h->record(ticks);
 }
 
 struct ScopeTiming {
@@ -121,8 +142,7 @@ struct ScopeTiming {
     Overhead ov;
 };
 
-// Kalibrasyon ve saat vergisi ilk rapor/kayıt çağrısında bir kez ölçülür;
-// böylece profile_report() ve profile_save() aynı baz değerleri kullanır.
+// Use the same calibration for console reports and saved profiles.
 inline const ScopeTiming& scope_timing() {
     static const ScopeTiming t{calibrate(), measure_overhead()};
     return t;
@@ -130,6 +150,12 @@ inline const ScopeTiming& scope_timing() {
 
 }  // namespace detail
 
+/// Query classic manual scope storage while workers are quiescent.
+[[nodiscard]] inline StorageStats profile_storage() {
+    return detail::ScopeRegistry::get().storage();
+}
+
+/// Record one manual scope on destruction. Use LAT_SCOPE to allocate the slot.
 class ScopeTimer {
 public:
     explicit ScopeTimer(int slot) noexcept : slot_(slot) {
@@ -137,8 +163,8 @@ public:
         t0_ = Clock::start();
     }
     ~ScopeTimer() {
-        ticks_t t1 = Clock::stop();                                  // önce saati durdur...
-        if (slot_ >= 0) detail::scope_hist(slot_).record(t1 - t0_);  // ...sonra kaydet
+        const ticks_t t1 = Clock::stop();
+        detail::record_scope(slot_, t1 >= t0_ ? t1 - t0_ : 0);
     }
     ScopeTimer(const ScopeTimer&) = delete;
     ScopeTimer& operator=(const ScopeTimer&) = delete;
@@ -148,8 +174,7 @@ private:
     ticks_t t0_;
 };
 
-// Tüm thread'lerin ölçümlerini birleştirip tablo basar. LAT_OUTPUT ortam
-// değişkeni verilmişse sonuçları ayrıca dosyaya yazar.
+/// Merge manual scopes after joining workers. LAT_OUTPUT enables file export.
 inline void profile_report(const TickConverter& conv, const Overhead& ov, std::FILE* out = stdout) {
     auto entries = detail::ScopeRegistry::get().collect();
     std::fprintf(out, "\n== lat profil (LAT_SCOPE) | saat: %s, %.3f GHz ==\n", Clock::name,
@@ -164,7 +189,7 @@ inline void profile_report(std::FILE* out = stdout) {
     profile_report(t.conv, t.ov, out);
 }
 
-// Sonuçları doğrudan dosyaya yaz (.json ya da .csv). Tablo basmaz.
+/// Save all manual scopes after joining workers, without printing a table.
 inline bool profile_save(const std::string& path, const TickConverter& conv, const Overhead& ov) {
     auto entries = detail::ScopeRegistry::get().collect();
     return write_profile(entries, conv, ov.min,
@@ -176,7 +201,7 @@ inline bool profile_save(const std::string& path) {
     return profile_save(path, t.conv, t.ov);
 }
 
-// Warm-up sonrası ölçümleri sıfırlamak için.
+/// Clear warmup samples while all workers are quiescent.
 inline void profile_reset() {
     detail::ScopeRegistry::get().reset();
 }
@@ -193,8 +218,7 @@ inline void profile_reset() {
 #define LAT_SCOPE(name) LAT_TRACE_SCOPE(name)
 #define LAT_FUNCTION() LAT_TRACE_SCOPE(__func__)
 #else
-// Not: `name` derleme zamanında sabit bir string literali olmalı; slot
-// satır başına `static const int` ile ilk geçişte bir kez çözümlenir.
+// The static slot caches the first label at each call site. Use a literal.
 #define LAT_SCOPE(name)                                                                            \
     static const int LAT_CONCAT(lat_slot_, __LINE__) =                                             \
         ::lat::detail::ScopeRegistry::get().slot_for(name);                                        \

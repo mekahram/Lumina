@@ -1,19 +1,5 @@
-// lat/histogram.hpp — Adım 2: sabit bellekli, log-lineer histogram.
-//
-// Problem: 10 milyon ölçümü std::vector'e koyup sonra sort etmek
-//   (1) sıcak yolda bellek ayırır (vector büyürken realloc = latency sıçraması),
-//   (2) bellek tüketimi ölçüm sayısıyla büyür.
-// Çözüm (HdrHistogram fikri): değerleri KOVALARA (bucket) say.
-//   Bellek sabit, record() birkaç komut, ama hassasiyet sınırlı.
-//
-// Kova düzeni ("log-lineer"), S = SubBucketBits:
-//   - 0 .. 2^S-1 arası her değerin kendi kovası var (birebir, hatasız).
-//   - Sonra her 2'nin kuvveti aralığı [2^m, 2^(m+1)) eşit 2^S parçaya bölünür.
-//     Yani kova genişliği değerle orantılı büyür -> GÖRELİ hata sabit kalır:
-//       hata <= 1 / 2^S      (S=7 -> %0.78, S=10 -> %0.1)
-//   Latency için mantıklı: 20 ns'de 1 ns fark önemli, 2 ms'de 1 ns önemsiz.
-//
-// Bellek: (65 - S) * 2^S sayaç * 8 bayt.  S=7 -> 7424 kova ≈ 58 KB.
+// Fixed-space log-linear histogram. Each octave has 2^S sub-buckets.
+// The relative error bound is 2^-S. At S=7 the counters occupy 58 KiB.
 #pragma once
 
 #include <array>
@@ -28,7 +14,7 @@
 namespace lat {
 
 namespace detail {
-// En anlamlı 1 bitin konumu (v > 0 olmalı). C++20'de std::bit_width(v)-1.
+// Index of the most significant bit. Requires v > 0.
 inline unsigned msb_index(std::uint64_t v) noexcept {
 #if defined(_MSC_VER) && !defined(__clang__)
     unsigned long idx;
@@ -40,34 +26,30 @@ inline unsigned msb_index(std::uint64_t v) noexcept {
 }
 }  // namespace detail
 
+/// Fixed-space histogram for one writer. Merge only after that writer stops.
 template <unsigned SubBucketBits = 7> class Histogram {
-    static_assert(SubBucketBits >= 1 && SubBucketBits <= 16, "SubBucketBits 1..16 olmalı");
+    static_assert(SubBucketBits >= 1 && SubBucketBits <= 16, "SubBucketBits must be in [1, 16]");
 
 public:
     static constexpr unsigned kS = SubBucketBits;
-    static constexpr std::uint64_t kSubCount = std::uint64_t{1} << kS;  // kova/oktav
+    static constexpr std::uint64_t kSubCount = std::uint64_t{1} << kS;  // buckets per octave
     static constexpr std::size_t kBucketCount = (65 - kS) * kSubCount;
     static constexpr double kMaxRelativeError = 1.0 / static_cast<double>(kSubCount);
 
-    // --- Sıcak yol --------------------------------------------------------
-    // Dallanma az, bölme yok, bellek ayırma yok: sadece bit işlemleri + 1 artırma.
+    /// Record a sample without allocating memory.
     void record(std::uint64_t v) noexcept { record_n(v, 1); }
 
     void record_n(std::uint64_t v, std::uint64_t n) noexcept {
         if (n == 0) return;
         counts_[index_of(v)] += n;
         count_ += n;
-        sum_ += v * n;  // ortalama için (taşma: ~584 yıl ns; dert değil)
+        sum_ += v * n;  // Wraps after 2^64 accumulated units.
         if (v < min_) min_ = v;
         if (v > max_) max_ = v;
     }
 
-    // Coordinated omission için SONRADAN düzeltme (HdrHistogram'daki
-    // recordValueWithExpectedInterval). Ölçüm normalde her `interval` tick'te
-    // bir yapılacaktı; v bundan büyükse, o süre boyunca "ölçülemeyen"
-    // isteklerin göreceği gecikmeleri de ekler: v-interval, v-2*interval, ...
-    // Not: planlanan başlangıçtan ölçmek (lat::run_at_rate) her zaman daha
-    // doğrudur; bu yöntem eski/hazır veriyi kurtarmak içindir.
+    /// Estimate omitted samples at v - interval, v - 2 * interval and so on.
+    /// Prefer run_at_rate when the intended arrival schedule is known.
     void record_corrected(std::uint64_t v, std::uint64_t interval) noexcept {
         record(v);
         if (interval == 0 || v <= interval) return;
@@ -75,16 +57,14 @@ public:
             record(missing);
     }
 
-    // --- Kova matematiği ----------------------------------------------------
-    // v < 2^S           -> idx = v
-    // v >= 2^S, msb = m -> shift = m - S, sub = v >> shift  (2^S <= sub < 2^(S+1))
-    //                      idx = shift * 2^S + sub
+    // Below 2^S the value is the index. Otherwise shift = floor(log2(v)) - S
+    // and the index is (shift << S) + (v >> shift).
     static std::size_t index_of(std::uint64_t v) noexcept {
         if (v < kSubCount) return static_cast<std::size_t>(v);
         unsigned shift = detail::msb_index(v) - kS;
         return static_cast<std::size_t>((std::uint64_t{shift} << kS) + (v >> shift));
     }
-    // Bir kovanın kapsadığı en küçük ve en büyük değer.
+    // Inclusive lower and upper bucket endpoints.
     static std::uint64_t lowest_of(std::size_t idx) noexcept {
         if (idx < kSubCount) return idx;
         std::uint64_t shift = idx / kSubCount - 1;
@@ -95,18 +75,15 @@ public:
         if (idx < kSubCount) return idx;
         std::uint64_t shift = idx / kSubCount - 1;
         std::uint64_t sub = idx - shift * kSubCount;
-        return ((sub + 1) << shift) - 1;  // 64-bit sonunda taşma yok: (2^64)-1'e sarar
+        return ((sub + 1) << shift) - 1;  // Unsigned wrap gives UINT64_MAX in the final bucket.
     }
 
-    // --- Okuma (soğuk yol) -------------------------------------------------
-    // p: 0..100. "Ölçümlerin p%'i bu değerden küçük veya eşit."
-    // Kovanın ÜST sınırını döneriz: latency'yi asla olduğundan iyi gösterme
-    // (karamsar/conservative tahmin). Sonuç gerçek max'ı aşamaz.
+    /// Nearest rank for p in [0,100]. The bucket upper bound is capped at the observed maximum.
     std::uint64_t percentile(double p) const noexcept {
         if (count_ == 0) return 0;
-        if (!(p > 0.0)) return min_;  // NaN dahil
+        if (!(p > 0.0)) return min_;  // Includes NaN.
         if (p >= 100.0) return max_;
-        // Önce çarp: (99.9 / 100) * 1000, 999'un hemen üstüne yuvarlanır.
+        // Multiply first to avoid rounding the 99.9th percentile of 1000 samples up to rank 1000.
         const double exact = p * static_cast<double>(count_) / 100.0;
         if (exact >= static_cast<double>(count_)) return max_;
         std::uint64_t rank = static_cast<std::uint64_t>(exact);
@@ -125,7 +102,7 @@ public:
     }
 
     std::uint64_t count() const noexcept { return count_; }
-    std::uint64_t total() const noexcept { return sum_; }  // tüm değerlerin toplamı
+    std::uint64_t total() const noexcept { return sum_; }
     std::uint64_t min() const noexcept { return count_ ? min_ : 0; }
     std::uint64_t max() const noexcept { return max_; }
     double mean() const noexcept {
@@ -133,8 +110,7 @@ public:
     }
     std::uint64_t count_at_index(std::size_t i) const noexcept { return counts_[i]; }
 
-    // Birden çok thread kendi histogramını doldurur, sonunda birleştiririz
-    // (paylaşılan histograma atomic yazmak hem yavaş hem false-sharing demek).
+    /// Merge another worker's histogram after recording has stopped.
     void merge(const Histogram& o) noexcept {
         for (std::size_t i = 0; i < kBucketCount; ++i)
             counts_[i] += o.counts_[i];

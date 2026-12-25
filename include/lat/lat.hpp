@@ -1,4 +1,4 @@
-// lat/lat.hpp — tek include ile her şey.
+// Public umbrella header. Link lat::trace to include session-only metrics.
 #pragma once
 #include "clock.hpp"
 #include "compiler.hpp"

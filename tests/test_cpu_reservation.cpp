@@ -52,7 +52,7 @@ int main() {
     // Registered before the process owner is initialized, so this runs after cleanup.
     CHECK(std::atexit([] {
               CHECK(reserved == 2);
-              CHECK(acquired == 4 && released == 4);
+              CHECK(acquired == 5 && released == 5);
           }) == 0);
     static_assert(!std::is_copy_constructible_v<lat::ScopedCpuReservation>);
     CHECK(lat::supports_cpu_reservation());
@@ -79,7 +79,19 @@ int main() {
     CHECK(lat::unreserve_cpu(2) && !lat::unreserve_cpu(2));
     CHECK(!lat::detail::reservation_owner().acquire(3, false, [](int) noexcept { return false; }));
     CHECK(reserved == 2 && released == 3);
+    {
+        lat::ScopedCpuReservation guard(3);
+        CHECK(guard.valid());
+        deny_release = true;
+        CHECK(!guard.release() && guard.valid());
+        CHECK(lat::last_error() == lat::ErrorCode::ReleaseFailed);
+        CHECK(!lat::unreserve_cpu(3) && lat::last_error() == lat::ErrorCode::NotOwner);
+    }
+    CHECK(lat::last_error() == lat::ErrorCode::ReleaseFailed);
+    CHECK(!lat::unreserve_cpu(3));
+    deny_release = false;
+    CHECK(lat::unreserve_cpu(3) && lat::last_error() == lat::ErrorCode::Success);
     CHECK(lat::reserve_cpu(3));
-    CHECK(reserved == 10 && released == 3);
+    CHECK(reserved == 10 && released == 4);
     return 0;
 }

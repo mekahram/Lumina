@@ -35,7 +35,7 @@ def series(paths, metric, enforce, kinds=None):
         if enforce and doc.get("rejected"):
             raise ValueError(f"{path} rejected thread registration")
         for thread in threads:
-            if enforce and any(thread.get(k) for k in ("overflow", "incomplete", "dropped")):
+            if enforce and any(thread.get(k) for k in ("overflow", "incomplete", "dropped", "dropped_stacks")):
                 raise ValueError(f"{path} contains incomplete data")
             for e in thread["entries"]:
                 if kinds is not None and e.get("kind") not in kinds:

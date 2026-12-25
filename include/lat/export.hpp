@@ -1,16 +1,4 @@
-// lat/export.hpp — profil sonuçlarını dosyaya yazmak (görselleştirme için).
-//
-//   .csv  -> her ölçüm noktası için bir özet satırı (Excel / pandas için ideal)
-//   .json -> özet + histogramın boş olmayan kovaları (yüzdelik eğrisi,
-//            dağılım grafiği çizmek için ham veri)
-//
-// İki yol:
-//   1) Kodla:   lat::profile_save("sonuc.json");          (Mod A)
-//   2) Ortam:   LAT_OUTPUT=sonuc.json,sonuc.csv ./program  (Mod A ve Mod B)
-//      Mod B'de kodu değiştirmediğimiz için tek yol ortam değişkeni.
-//
-// Tüm süreler ns cinsinden ve saat vergisi düşülmüş halde yazılır;
-// vergi miktarı da dosyaya yazılır ki sonradan geri eklenebilsin.
+// CSV summaries and JSON histogram exports use overhead-corrected nanoseconds.
 #pragma once
 
 #include <cstdio>
@@ -26,12 +14,16 @@
 
 namespace lat {
 
+/// Clock, recording mode and overhead metadata for a classic export.
 struct ProfileMeta {
-    const char* mode;   // "scope" ya da "instrument"
+    const char* mode;   // Capture mode.
     const char* clock;  // Clock::name
     double ghz;
-    double overhead_ns;        // düşülen saat vergisi
-    double hook_tax_ns = 0.0;  // sadece Mod B: alt çağrı başına ebeveyne eklenen vergi
+    double overhead_ns;        // Subtracted clock overhead.
+    double hook_tax_ns = 0.0;  // Mode B overhead per child call.
+    std::uint64_t rejected = 0;
+    std::uint64_t dropped = 0;
+    std::uint64_t dropped_stacks = 0;
 };
 
 namespace detail {
@@ -70,7 +62,7 @@ inline std::string json_escape(const std::string& s) {
     return out;
 }
 
-// CSV: virgül ya da tırnak içeren isimleri (ör. "f(int, int)") tırnakla.
+// Quote CSV symbols containing delimiters or line breaks.
 inline std::string csv_escape(const std::string& s) {
     if (s.find_first_of(",\"\n\r") == std::string::npos) return s;
     std::string out = "\"";
@@ -81,7 +73,7 @@ inline std::string csv_escape(const std::string& s) {
     return out + "\"";
 }
 
-// Vergi düşülünce sıfıra kırpılan kovaları tek bir satırda birleştir.
+// Combine all buckets clamped to zero after overhead correction.
 template <unsigned S>
 inline void write_buckets(std::ostream& out, const Histogram<S>& h, const TickConverter& conv,
                           ticks_t ov) {
@@ -116,7 +108,8 @@ inline bool write_profile_csv(const std::vector<ProfileEntry>& entries, const Ti
     f.imbue(std::locale::classic());
     f << "# mode=" << meta.mode << " clock=" << meta.clock << " ghz=" << std::fixed
       << std::setprecision(4) << meta.ghz << " overhead_ns=" << std::setprecision(2)
-      << meta.overhead_ns << " hook_tax_ns=" << meta.hook_tax_ns << '\n'
+      << meta.overhead_ns << " hook_tax_ns=" << meta.hook_tax_ns << " rejected=" << meta.rejected
+      << " dropped=" << meta.dropped << " dropped_stacks=" << meta.dropped_stacks << '\n'
       << "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n";
     for (const auto& e : entries) {
         const auto& h = *e.hist;
@@ -140,7 +133,9 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
     f << "{\n  \"mode\": \"" << detail::json_escape(meta.mode) << "\",\n  \"clock\": \""
       << detail::json_escape(meta.clock) << "\",\n  \"ghz\": " << std::fixed << std::setprecision(4)
       << meta.ghz << ",\n  \"overhead_ns\": " << std::setprecision(2) << meta.overhead_ns
-      << ",\n  \"hook_tax_ns\": " << meta.hook_tax_ns << ",\n  \"entries\": [";
+      << ",\n  \"hook_tax_ns\": " << meta.hook_tax_ns << ",\n  \"rejected\": " << meta.rejected
+      << ",\n  \"dropped\": " << meta.dropped << ",\n  \"dropped_stacks\": " << meta.dropped_stacks
+      << ",\n  \"entries\": [";
     bool first = true;
     for (const auto& e : entries) {
         const auto& h = *e.hist;
@@ -181,7 +176,7 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
     return !f.fail();
 }
 
-// Uzantıya göre seç: .json ya da .csv (diğerleri: csv).
+/// Write JSON for a .json suffix and CSV otherwise.
 inline bool write_profile(const std::vector<ProfileEntry>& entries, const TickConverter& conv,
                           ticks_t ov, const ProfileMeta& meta, const std::string& path) {
     bool json = path.size() >= 5 && path.compare(path.size() - 5, 5, ".json") == 0;
@@ -192,7 +187,7 @@ inline bool write_profile(const std::vector<ProfileEntry>& entries, const TickCo
     return ok;
 }
 
-// LAT_OUTPUT="a.json,b.csv" -> her birine yaz.
+// LAT_OUTPUT accepts comma-separated paths.
 inline void write_profile_from_env(const std::vector<ProfileEntry>& entries,
                                    const TickConverter& conv, ticks_t ov, const ProfileMeta& meta) {
     const char* env = std::getenv("LAT_OUTPUT");

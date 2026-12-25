@@ -1,5 +1,4 @@
-// lat/profile_report.hpp — iki modun (LAT_SCOPE ve -finstrument-functions)
-// ortak rapor tablosu. Soğuk yol: bellek ayırır, sıralar, string kullanır.
+// Shared, offline reporting for manual scopes and classic instrumentation.
 #pragma once
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 
 namespace lat {
 
+/// Named histogram and optional retained samples in recording order.
 struct ProfileEntry {
     std::string name;
     std::unique_ptr<Histogram<>> hist;
@@ -56,9 +56,7 @@ inline double fixed_total_ns(const Histogram<>& h, const TickConverter& conv, ti
 
 }  // namespace detail
 
-// Histogramlar HAM tick tutar. Vergiyi (overhead_ticks) burada düşüyoruz:
-// her değerden sabit bir sayı çıkarmak sıralamayı bozmaz, yani
-// "yüzdelik(ham) - vergi" == "yüzdelik(ham - vergi)" (0'ın altı 0'a kırpılır).
+/// Sort by corrected total duration. Subtract constant clock overhead after ranking.
 inline void print_profile(std::vector<ProfileEntry>& entries, const TickConverter& conv,
                           ticks_t overhead_ticks, std::FILE* out = stdout,
                           std::size_t max_rows = 40) {

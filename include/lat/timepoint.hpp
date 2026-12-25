@@ -13,6 +13,7 @@ inline const TickConverter& time_converter() {
     return converter;
 }
 
+/// A tick interval with a distinct invalid state for reversed timestamps.
 class Duration {
     ticks_t ticks_ = 0;
     bool valid_ = false;
@@ -33,6 +34,7 @@ public:
     }
 };
 
+/// Timestamp in the current clock domain. Subtract points before converting units.
 class TimePoint {
     ticks_t ticks_ = 0;
 
@@ -50,7 +52,7 @@ inline TimePoint now() noexcept {
     return TimePoint(Clock::start());
 }
 
-// Names are borrowed and must outlive the marks. One instance per worker.
+/// Record ordered marks. Borrowed names must outlive the marks.
 template <std::size_t N> class Checkpoints {
     struct Mark {
         const char* name;

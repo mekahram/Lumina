@@ -28,11 +28,13 @@ inline CpuInventory cpu_inventory() {
 struct VxReservation {
     static bool supported() noexcept { return true; }
     bool acquire(int cpu) noexcept {
-        if (cpu < 0 || static_cast<unsigned>(cpu) >= sizeof(cpuset_t) * CHAR_BIT) return false;
+        if (cpu < 0 || static_cast<unsigned>(cpu) >= sizeof(cpuset_t) * CHAR_BIT)
+            return result(ErrorCode::InvalidCpu);
         cpuset_t mask;
         CPUSET_ZERO(mask);
         CPUSET_SET(mask, static_cast<unsigned>(cpu));
-        if (!(vxCpuEnabledGet() & mask) || (vxCpuReservedGet() & mask)) return false;
+        if (!(vxCpuEnabledGet() & mask)) return result(ErrorCode::InvalidCpu);
+        if (vxCpuReservedGet() & mask) return result(ErrorCode::CpuAlreadyReserved);
         return vx_change(&vxCpuReserve, mask);
     }
     bool release(int cpu) noexcept {

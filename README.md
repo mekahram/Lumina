@@ -312,6 +312,27 @@ int main() {
 
 Örnek uygulamada rezervasyonu isteğe bağlı olarak `./build/timing/timepoint_demo --reserve-cpu 3` ile etkinleştirebilirsin. İstek başarısız olursa uygulama ölçüme başlamadan hata koduyla çıkar.
 
+### Hata nedenini öğrenme
+
+`lat::last_error()` çağıran iş parçacığındaki son CPU rezervasyonu isteğinin veya `initialize()`, `set_thread_name()`, `profiler::start()`, `profiler::save()` çağrısının sonucunu verir. Başarılı bir işlem değeri `ErrorCode::Success` yapar. Hata kodunu başka bir işlemden önce oku.
+
+```cpp
+if (!lat::initialize(config)) {
+    if (lat::last_error() == lat::ErrorCode::MemoryLimitExceeded)
+        std::fprintf(stderr, "Recording buffers exceed the memory limit.\n");
+    return 1;
+}
+```
+
+`ScopedCpuReservation::release()` başarısız olursa nesne yaşadığı sürece sahipliği korur. Nesne yok edilirken bırakma yine başarısız olursa aynı CPU için `lat::unreserve_cpu(id)` ile yeniden dene. [Hata kodları](include/lat/error.hpp) iş parçacığına özeldir. Ölçüm kayıplarını oturum sayaçlarından takip et.
+
+### İş parçacığı belleği ve eksik çağrılar
+
+- **Klasik Mod A** biten çalışanların histogramlarını tek bir toplamda birleştirir. `lat::profile_storage()` aktif çalışanları ve ortak toplamı sayar.
+- **Klasik Mod B** biten çalışanların alanlarını ve birikmiş ölçümlerini yeniden kullanır. `lat::instrument_storage()` için `<lat/instrument.hpp>` ekle. `-DLAT_INSTRUMENT_MAX_THREADS=8` seçeneği ana iş parçacığı dahil sekiz eşzamanlı kayıt alanına izin verir. Varsayılan `0` sınırı kaldırır. Yer bulamayan çalışan klasik kayda o iş parçacığının ömrü boyunca alınmaz.
+- Çalışanları birleştirdikten sonra `active_threads`, `retained_slots`, `storage_bytes` ve `rejected_threads` alanlarını oku. Bayt hesabı tablo, histogram ve çağrı yollarını kapsar. **Sınırlı oturumlarda** `Config::memory_limit`, `Config::max_threads` ve `profiler::storage_bytes()` kullan.
+- **Mod B ve C++ istisnaları** için bazı derleyiciler çıkış kancasını atlayabilir. Kaydedici eşleşen üst çağrı döndüğünde yığını toparlar. Clang ile x86-64 ve ARM64 üzerinde `-finstrument-functions-after-inlining` kullanıldığında, aynı döngü içinde yakalanan istisnalardan sonra yeni fonksiyona girişte yığın konumu da kontrol edilir. Eksik çıkışların süreleri kesin olarak belirlenemez. Oturumda `incomplete`, klasik raporda atlanan ölçüm sayısını kontrol et. Aynı fonksiyonun özyinelemeli çağrılarında adres tek başına hangi seviyeden dönüldüğünü belirlemeye yetmeyebilir.
+
 ## Zaman noktaları ve iterasyonlar
 
 [`timepoint_demo`](examples/timepoint_demo.cpp) 4.096 paketin her birinde dört zaman noktası saklar. Döngü bittikten sonra aynı noktalardan çözümleme, risk kontrolü, yayınlama ve toplam işlem sürelerini çıkarır. Ardışık paket başlangıçlarını karşılaştırarak **4.095 tam iterasyon aralığı** hesaplar.
@@ -425,6 +446,8 @@ const auto packet_us = stages.total(2).us();
 
 ## Mikrobenchmark ve zaman serisi
 
+`Bench::run()` tarafından döndürülen referans, aynı nesne üzerinde başka ölçümler eklendiğinde geçerli kalır. `results()` artık `const std::deque<BenchResult>&` döndürür. Dönüş türünü açıkça `std::vector` olarak yazdıysan `const auto& results = bench.results();` kullan. Zaman serisinde `slice_ms` ve `t_ms` alanları sayacın gerçek adımına göre yazılır ve mikrosaniyeden kısa dilimleri korur.
+
 | Araç | Örnek | Kullanım |
 |---|---|---|
 | Saat kalibrasyonu ve okuma maliyeti | [clock_demo](examples/clock_demo.cpp), [overhead_demo](examples/overhead_demo.cpp) | `lat::calibrate()` ve `lat::measure_overhead()` ile saat çözünürlüğünü ve ölçüm maliyetini incele. |
@@ -488,6 +511,17 @@ clang-format --dry-run --Werror examples/mode_b/*.cpp examples/mode_b/*.hpp
 ```
 
 macOS üzerinde `clang-format` komutu PATH içinde bulunmuyorsa `xcrun clang-format` kullan. Dosyaları biçimlendirmek için `--dry-run --Werror` yerine `-i` ver. Yapılandırma C++17, dört boşluk ve 100 sütun kullanır.
+
+### Kalite kontrolleri
+
+```sh
+cmake -S . -B build/quality -DLAT_BUILD_TESTS=ON
+cmake --build build/quality --target lat_check_headers -j
+# Doxygen kuruluysa build/quality/html/index.html oluşturur
+cmake --build build/quality --target lat_api_docs
+```
+
+[Kalite iş akışı](.github/workflows/quality.yml) bağımsız başlık derlemelerini, biçimlendirmeyi, statik analizi ve sanitizer testlerini çalıştırır. Seçili C++ testlerinin kapsama raporunu `cpp-coverage` adıyla saklar. PR denetimi aynı makinede taban sürümünü ve adayı beşer kez dönüşümlü ölçer. Toplu histogram ve manuel kapsam ölçümlerinin ortalama p50 değeri taban değerin 1,30 katını 10 ns'den fazla aşarsa denetim başarısız olur. Bunlar paylaşımlı CI makineleri için başlangıç eşikleridir.
 
 ## Ayrıntılı kılavuzlar
 

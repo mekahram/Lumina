@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from unittest.mock import Mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -203,6 +204,32 @@ for (const checked of [false, true]) {
     subprocess.run([node, "-"], input=script, text=True, check=True)
 
 
+def test_zero_diff_html(html):
+    if not shutil.which("node"):
+        return
+    script = html[html.index("// --- 5) Diff"):html.index("// SOURCE_VIEW", html.index("// --- 5) Diff"))]
+    script += r"""
+const assert = require("assert").strict;
+const entry = (name, n) => ({name, mean_ns:n, percentiles_ns:{"50":n,"99":n,"99.9":n}});
+const DATA = {datasets: [[0,100,0,100],[100,0,0,50]].map(a=>({entries:a.map((n,i)=>entry(String(i), n))}))};
+const el = (tag, attrs, text) => ({tag,...attrs,text,children:[],addEventListener(){},setAttribute(){},
+    appendChild(c){this.children.push(c)}, replaceChildren(){this.children=[]}});
+const nodes = {diffBase:{value:0},diffCand:{value:1},diffMetric:{value:"99"},svgDiff:el("svg"),diffTable:el("table")};
+const document = {getElementById:id=>nodes[id],createElement:el};
+const shortName=String,fmtNs=String,hideTooltip=()=>{};
+renderDiff();
+const svg=nodes.svgDiff.children;
+for(const n of svg) for(const k of ["x","width","x1","x2"]) if(k in n) assert(Number.isFinite(n[k]));
+assert.equal(svg.filter(n=>n.tag==="rect").length, 1);
+const rows=nodes.diffTable.children[1].children;
+["0× (N/A)", "N/A (-100%)", "Both 0 ns", "2× (-50%)"].forEach((label,i)=>{
+    assert(svg.some(n=>n.text===label));
+    for(const j of [2,4,6]) assert(rows[i].children[j].innerHTML.includes(label));
+});
+"""
+    subprocess.run(["node", "-"], input=script, text=True, check=True)
+
+
 def main():
     test_flame_filters()
     test_percentile_curves()
@@ -227,13 +254,24 @@ def main():
     assert abs(fast["speedup"] - 2.0) < 1e-6
     assert abs(fast["pct_change"] - (-50.0)) < 1e-6
 
+    for before, after, ratio, change in [(0, 1, 0, None), (1, 0, None, -100), (0, 0, None, None)]:
+        row = plot_profile.compute_diff(sample_json(before), sample_json(after))[0]
+        assert (row["speedup"], row["pct_change"]) == (ratio, change)
+        ax = Mock()
+        plot_profile._draw_diff(ax, dict(sample_json(before), label="old"),
+                                dict(sample_json(after), label="new"), "99", limit=1)
+        assert ax.barh.call_args.args[1] == [0]
+        assert ax.text.call_args.args[2] in ("0× (N/A)", "N/A (-100%)", "Both 0 ns")
+
     # 4) HTML üretimi: </script> kaçışı ve CLI uçtan uca test (matplotlib gerektirmez)
     with tempfile.TemporaryDirectory() as td:
         p0 = Path(td) / "v0.json"
         p1 = Path(td) / "v1.json"
         out_html = Path(td) / "report.html"
         p0.write_text(json.dumps(sample_json(2.0)), encoding="utf-8")
-        p1.write_text(json.dumps(sample_json(1.0)), encoding="utf-8")
+        p1.write_text(json.dumps(dict(sample_json(1.0), rejected=1, dropped=2, dropped_stacks=3)), encoding="utf-8")
+        meta = plot_profile.load_datasets([str(p1)])[0]["meta"]
+        assert (meta["rejected"], meta["dropped"], meta["dropped_stacks"]) == (1, 2, 3)
 
         res = subprocess.run(
             [sys.executable, str(ROOT / "tools" / "plot_profile.py"), str(p0), str(p1), "-o", str(out_html)],
@@ -244,6 +282,7 @@ def main():
         assert "Wrote (HTML)" in res.stdout
         html = out_html.read_text(encoding="utf-8")
         test_percentile_svg(html)
+        test_zero_diff_html(html)
         assert '<html lang="en">' in html and "Latency by percentile" in html
         assert 'id="search"' in html and "Top 6 by total time" in html
         assert "<!DOCTYPE html>" in html

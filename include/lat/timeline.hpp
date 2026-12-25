@@ -9,6 +9,7 @@ namespace lat {
 
 // One recorder per worker. The first complete row defines the names and order.
 // Names are borrowed. Use stable, immutable strings through save() or reset().
+/// Store complete ordered iterations for offline correlation of any two marks.
 template <std::size_t Points, std::size_t Capacity> class Timeline {
     static_assert(Points >= 2 && Capacity > 0, "A timeline needs at least two points and one row");
     std::array<const char*, Points> names_{};

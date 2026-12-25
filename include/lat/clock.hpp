@@ -1,15 +1,5 @@
-// lat/clock.hpp — Adım 1: taşınabilir, düşük maliyetli zaman ölçümü.
-//
-// Fikir: ölçüm yaparken "zaman" yerine CPU'nun sayaç değerini (tick) okuruz.
-// Tick okumak ucuzdur (~birkaç ns); tick -> ns dönüşümünü ölçüm BİTTİKTEN
-// sonra, sıcak yolun (hot path) dışında yaparız.
-//
-// Üç arka uç (backend) var, derleme zamanında seçilir:
-//   x86-64 : rdtsc / rdtscp + lfence   (frekansı kalibre etmemiz gerekir)
-//   ARM64  : cntvct_el0 + isb          (frekans cntfrq_el0'dan okunur, Apple Silicon dahil)
-//   diğer  : std::chrono::steady_clock (tick = ns, kalibrasyon gerekmez)
-//
-// LAT_FORCE_CHRONO tanımlanırsa her platformda chrono kullanılır (test/kıyas için).
+// Select x86 TSC, ARM64 virtual counter or steady_clock at compile time.
+// Define LAT_FORCE_CHRONO consistently across all translation units to use steady_clock.
 #pragma once
 
 #include <chrono>
@@ -36,20 +26,7 @@ namespace lat {
 
 using ticks_t = std::uint64_t;
 
-// ---------------------------------------------------------------------------
-// Clock: tick okuyan statik fonksiyonlar.
-//
-// Neden iki fonksiyon (start / stop)? Modern CPU'lar komutları sırasız
-// (out-of-order) çalıştırır. Sayaç okumasını ölçtüğümüz kodun "etrafına"
-// çivilemek için çit (fence) koyarız:
-//
-//   start(): lfence; rdtsc; lfence
-//            -> önceki komutlar bitmeden okuma yapılmaz,
-//               ölçülen kod okuma bitmeden başlamaz.
-//   stop() : rdtscp; lfence
-//            -> rdtscp önceki tüm komutların bitmesini bekler,
-//               sonraki lfence, sonraki kodun öne kaymasını engeller.
-// ---------------------------------------------------------------------------
+/// Read raw ticks with ordering barriers around the measured region.
 struct Clock {
 #if defined(LAT_CLOCK_X86)
     static constexpr const char* name = "x86 rdtsc";
@@ -61,29 +38,26 @@ struct Clock {
         return t;
     }
     static inline ticks_t stop() noexcept {
-        unsigned aux;  // IA32_TSC_AUX: Linux'ta çekirdek (core) id'si
+        unsigned aux;  // Linux encodes CPU information in TSC_AUX.
         ticks_t t = __rdtscp(&aux);
         _mm_lfence();
         return t;
     }
-    // Ders notlarındaki "aux core-id kontrolü": iki okuma aynı çekirdekte mi?
+    // Read TSC_AUX at the same instant as the end timestamp.
     static inline ticks_t stop(unsigned& aux) noexcept {
         ticks_t t = __rdtscp(&aux);
         _mm_lfence();
         return t;
     }
-    // Frekans donanımdan güvenilir okunamaz -> kalibrasyon gerekir.
+    // Estimate the TSC frequency against steady_clock.
     static constexpr bool needs_calibration = true;
     static double known_ticks_per_ns() noexcept { return 0.0; }
 
 #elif defined(LAT_CLOCK_ARM64)
     static constexpr const char* name = "arm64 cntvct_el0";
 
-    // isb: "instruction synchronization barrier" — x86'daki lfence'in
-    // buradaki karşılığı; önceki komutlar tamamlanmadan sayaç okunmaz.
-    // DİKKAT: komutları "\n\t" ile ayırıyoruz, ';' ile değil. Apple'ın arm64
-    // assembler'ında ';' yorum başlatır — "isb; mrs ..." yazsaydık mrs sessizce
-    // silinirdi! (Bunu derleyip disassembly'ye bakarak yakaladık.)
+    // Use newlines between instructions. Apple assemblers can treat a semicolon
+    // as a comment and silently discard the counter read.
     static inline ticks_t read() noexcept {
         ticks_t t;
         asm volatile("isb\n\tmrs %0, cntvct_el0\n\tisb" : "=r"(t)::"memory");
@@ -96,9 +70,7 @@ struct Clock {
         return read();
     }
 
-    // ARM'de sayaç frekansı bir sistem register'ında yazar (Apple M1/M2: 24 MHz,
-    // M4: 1 GHz). Kalibrasyona gerek yok. Not: 24 MHz'de 1 tick ≈ 41.7 ns —
-    // yani çok kısa kod parçaları için çözünürlük kaba kalır!
+    // CNTFRQ_EL0 reports ticks per second. Some ARM timers have coarse resolution.
     static constexpr bool needs_calibration = false;
     static double known_ticks_per_ns() noexcept {
         ticks_t f;
@@ -126,10 +98,7 @@ struct Clock {
 #endif
 };
 
-// ---------------------------------------------------------------------------
-// TickConverter: tick <-> ns dönüşümü. Sıcak yolda KULLANMAYIN;
-// ham tick'leri kaydedin, raporlarken çevirin.
-// ---------------------------------------------------------------------------
+/// Convert raw ticks to nanoseconds outside the measured region.
 class TickConverter {
 public:
     explicit TickConverter(double ticks_per_ns) noexcept
@@ -153,16 +122,7 @@ private:
     double ns_per_tick_;
 };
 
-// ---------------------------------------------------------------------------
-// calibrate(): x86 TSC frekansını steady_clock'a karşı ölçer.
-//
-// Yöntem: aynı anda (yaklaşık) hem tick hem ns oku, bir süre bekle, tekrar oku.
-//   ticks_per_ns = Δtick / Δns
-// Süre uzadıkça okuma anlarındaki küçük hataların etkisi azalır
-// (100 ns hata / 100 ms = %0.0001). Sonuç: birkaç tekrarın medyanı.
-//
-// ARM64 ve chrono'da donanım/STL frekansı zaten bildiği için direkt döner.
-// ---------------------------------------------------------------------------
+/// Use the hardware frequency when available, otherwise take the median of up to 16 trials.
 inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono::milliseconds(100),
                                int rounds = 3) {
     if (!Clock::needs_calibration) return TickConverter(Clock::known_ticks_per_ns());
@@ -176,8 +136,7 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
     for (int r = 0; r < rounds; ++r) {
         auto t0 = sc::now();
         ticks_t c0 = Clock::start();
-        // Uyumak yerine meşgul bekleme (busy-wait): uyku sırasında thread
-        // başka çekirdeğe taşınabilir, burada ise kontrol bizde kalır.
+        // Spin to avoid a sleep and wakeup during the calibration interval.
         while (sc::now() - t0 < duration) {
         }
         auto t1 = sc::now();
@@ -187,7 +146,7 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
         double dt = c1 >= c0 ? static_cast<double>(c1 - c0) : 0.0;
         results[r] = dns > 0.0 ? dt / dns : 0.0;
     }
-    // küçük dizi için basit insertion sort + medyan
+    // Insertion sort the small sample set.
     for (int i = 1; i < rounds; ++i)
         for (int j = i; j > 0 && results[j] < results[j - 1]; --j) {
             double tmp = results[j];

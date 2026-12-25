@@ -13,8 +13,7 @@ inline bool save_measurements(const std::string& path,
                               std::initializer_list<const Measurements*> series,
                               const TickConverter& conv = time_converter());
 
-// The histogram covers every accepted measurement. Optional history retains
-// the first N samples in order, with storage allocated before recording starts.
+/// Accumulate all valid durations and optionally retain the first N samples.
 class Measurements {
     std::string name_;
     Histogram<> hist_;
@@ -69,6 +68,7 @@ inline bool save_measurements(const std::string& path,
     return write_profile(entries, conv, 0, {"measurements", Clock::name, conv.ghz(), 0}, path);
 }
 
+/// Record explicit laps and keep the total elapsed time separate.
 class Stopwatch {
     Measurements laps_;
     TimePoint start_, last_;

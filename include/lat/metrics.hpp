@@ -4,6 +4,7 @@
 #include <mutex>
 
 namespace lat {
+/// Align an object to a cache line to isolate adjacent writes.
 template <class T, std::size_t Line = 64> struct alignas(Line) CachePadded {
     T value;
 };
@@ -13,7 +14,7 @@ template <std::size_t Line = 64> bool shares_cache_line(const void* a, const voi
     return reinterpret_cast<std::uintptr_t>(a) / Line == reinterpret_cast<std::uintptr_t>(b) / Line;
 }
 
-// Each instance belongs to one loop. The first tick anchors the interval.
+/// Record interval jitter against a target period. Use one monitor per loop.
 class PeriodicMonitor {
     const char* name_;
     std::uint64_t period_, previous_ = 0;
@@ -37,7 +38,7 @@ public:
     }
 };
 
-// Counts requested bytes, including allocations from container rebinds.
+/// Track requested bytes on allocation and release, including container rebinds.
 template <class T> struct TrackedAllocator {
     using value_type = T;
     const char* name;
@@ -52,8 +53,9 @@ template <class T> struct TrackedAllocator {
         return p;
     }
     void deallocate(T* p, std::size_t n) noexcept {
+        profiler::detail::MetricSpan span(name, profiler::detail::Kind::release);
+        span.value = n * sizeof(T);
         std::allocator<T>{}.deallocate(p, n);
-        profiler::detail::point(name, profiler::detail::Kind::release, n * sizeof(T));
     }
     template <class U> bool operator==(const TrackedAllocator<U>& rhs) const noexcept {
         return name == rhs.name;
@@ -63,6 +65,7 @@ template <class T> struct TrackedAllocator {
     }
 };
 
+/// Measure acquisition time and count failed initial try_lock attempts.
 class ProfiledMutex {
     std::mutex mutex_;
     const char* name_;

@@ -59,6 +59,15 @@ int main() {
     CHECK(j.find("\"slice_ms\": 1.000") != std::string::npos);
     CHECK(j.find("\"dropped\": 1") != std::string::npos);
     CHECK(j.find("\"t_ms\": 2.000") != std::string::npos);
+    lat::TimeSeries<> fine("fine", conv, 0.0001, 3);
+    for (auto i : {0, 100, 200})
+        fine.record(i, 1);
+    CHECK(lat::write_timeseries_json(fine, json));
+    j = slurp(json);
+    CHECK(j.find("\"slice_ms\": 0.000100") != std::string::npos);
+    CHECK(j.find("\"t_ms\": 0.000200") != std::string::npos);
+    lat::TimeSeries<> coarse("coarse", lat::TickConverter(0.01), 0.00001, 3);
+    CHECK(coarse.slice_ms() == 0.0001);
     std::remove(json.c_str());
 
     lat::TimeSeries<> invalid("invalid", conv, std::numeric_limits<double>::infinity(), 1);

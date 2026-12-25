@@ -1,11 +1,14 @@
 #pragma once
+#include "detail/platform.hpp"
 
 #include "cpu.hpp"
+#include "error.hpp"
+#include <cerrno>
 #include <algorithm>
 #include <mutex>
 #include <vector>
 
-#if defined(__linux__)
+#if defined(LAT_PLATFORM_LINUX)
 #include <fcntl.h>
 #include <linux/magic.h>
 #include <sys/file.h>
@@ -27,7 +30,7 @@ struct CpuInventory {
 #if defined(LAT_VXWORKS_CPU_RESERVATION) && defined(LAT_VXWORKS_HAS_CPU_INDEX)
 #include "detail/vx_reservation.hpp"
 using NativeReservation = VxReservation;
-#elif defined(__linux__)
+#elif defined(LAT_PLATFORM_LINUX)
 inline bool cpu_list_contains(const std::string& list, int cpu) {
     const char* p = list.c_str();
     while (*p >= '0' && *p <= '9') {
@@ -71,10 +74,13 @@ class NativeReservation {
 
     static int directory() noexcept {
         const char* path = std::getenv("LAT_CPUSET_DIR");
-        if (!path || *path != '/') return -1;
+        if (!path || *path != '/') {
+            errno = EINVAL;
+            return -1;
+        }
         int dir = open(path, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
         if (dir < 0) return -1;
-        struct statfs fs{};
+        struct statfs fs {};
         if (fstatfs(dir, &fs) != 0 || fs.f_type != CGROUP2_SUPER_MAGIC) {
             close(dir);
             return -1;
@@ -114,6 +120,10 @@ class NativeReservation {
         const auto len = std::strlen(value);
         return lseek(fd_, 0, SEEK_SET) >= 0 && write(fd_, value, len) == static_cast<ssize_t>(len);
     }
+    static bool denied() noexcept {
+        return result(errno == EACCES || errno == EPERM ? ErrorCode::PermissionDenied
+                                                        : ErrorCode::ReservationFailed);
+    }
     void clear() noexcept {
         if (fd_ >= 0) close(fd_);
         fd_ = -1;
@@ -128,16 +138,22 @@ public:
         return ok;
     }
     bool acquire(int cpu) noexcept {
-        if (cpu < 0 || cpu >= CPU_SETSIZE) return false;
+        if (cpu < 0 || cpu >= CPU_SETSIZE) return result(ErrorCode::InvalidCpu);
         const int dir = directory();
-        if (dir < 0) return false;
+        if (dir < 0) return denied();
         fd_ = openat(dir, "cpuset.cpus.partition", O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-        const bool ready = fd_ >= 0 && flock(fd_, LOCK_EX | LOCK_NB) == 0 && state("member\n") &&
+        if (fd_ < 0) {
+            denied();
+            close(dir);
+            return false;
+        }
+        const bool ready = flock(fd_, LOCK_EX | LOCK_NB) == 0 && state("member\n") &&
                            matches(dir, "cpuset.cpus", cpu) &&
                            matches(dir, "cpuset.cpus.effective", cpu) &&
                            matches(dir, "cgroup.procs", getpid()) && leaf(dir);
         close(dir);
         if (!ready || !change("isolated")) {
+            if (ready) denied();
             clear();
             return false;
         }
@@ -164,7 +180,7 @@ public:
 #else
 inline CpuInventory cpu_inventory() {
     CpuInventory result;
-#if defined(_WIN32) && defined(_WIN32_WINNT) && _WIN32_WINNT >= 0x0A00
+#if defined(LAT_PLATFORM_WINDOWS) && defined(_WIN32_WINNT) && _WIN32_WINNT >= 0x0A00
     ULONG bytes = 0;
     GetSystemCpuSetInformation(nullptr, 0, &bytes, GetCurrentProcess(), 0);
     if (!bytes) return result;
@@ -187,7 +203,7 @@ inline CpuInventory cpu_inventory() {
 }
 struct NativeReservation {
     static bool supported() noexcept { return false; }
-    bool acquire(int) noexcept { return false; }
+    bool acquire(int) noexcept { return result(ErrorCode::UnsupportedPlatform); }
     bool release(int) noexcept { return false; }
 };
 #endif
@@ -207,24 +223,30 @@ public:
     }
     bool acquire(int cpu, bool scoped, bool (*pin)(int) noexcept = nullptr) {
         std::lock_guard<std::mutex> guard(lock_);
-        if (cpu < 0 || cpu_ >= 0 || !backend_.acquire(cpu)) return false;
+        if (cpu < 0) return result(ErrorCode::InvalidCpu);
+        if (cpu_ >= 0) return result(ErrorCode::CpuAlreadyReserved);
+        result(ErrorCode::ReservationFailed);
+        if (!backend_.acquire(cpu)) return false;
         cpu_ = cpu;
         scoped_ = scoped;
         if (pin && !pin(cpu)) {
-            if (backend_.release(cpu))
-                cpu_ = -1;
-            else
-                std::fprintf(stderr, "lat: pin failed, will retry releasing CPU %d at shutdown\n",
-                             cpu);
-            return false;
+            if (!backend_.release(cpu)) return result(ErrorCode::ReleaseFailed);
+            cpu_ = -1;
+            return result(ErrorCode::PinFailed);
         }
-        return true;
+        return result();
     }
-    bool release(int cpu, bool scoped) {
+    bool release(int cpu, bool scoped, bool destroying = false) {
         std::lock_guard<std::mutex> guard(lock_);
-        if (cpu < 0 || cpu != cpu_ || scoped != scoped_ || !backend_.release(cpu)) return false;
+        if (cpu < 0) return result(ErrorCode::InvalidCpu);
+        if (cpu != cpu_ || scoped != scoped_) return result(ErrorCode::NotOwner);
+        if (!backend_.release(cpu)) {
+            // Only an expiring guard can transfer recovery to unreserve_cpu().
+            if (destroying) scoped_ = false;
+            return result(ErrorCode::ReleaseFailed);
+        }
         cpu_ = -1;
-        return true;
+        return result();
     }
 };
 
@@ -247,17 +269,20 @@ inline bool is_cpu_reserved(int cpu) {
     const auto reserved = reserved_cpus();
     return std::find(reserved.begin(), reserved.end(), cpu) != reserved.end();
 }
-inline bool reserve_cpu(int cpu) {
+/// Hold a process-wide lease until unreserve_cpu() or normal shutdown.
+[[nodiscard]] inline bool reserve_cpu(int cpu) {
     return detail::reservation_owner().acquire(cpu, false);
 }
-// Own the reservation until normal process exit and pin only the calling thread.
-inline bool reserve_and_pin_cpu(int cpu) {
+/// Hold the CPU until normal process exit and pin only the calling thread.
+[[nodiscard]] inline bool reserve_and_pin_cpu(int cpu) {
     return detail::reservation_owner().acquire(cpu, false, pin_to_cpu);
 }
-inline bool unreserve_cpu(int cpu) {
+/// Also retries failed cleanup after a scoped owner has been destroyed.
+[[nodiscard]] inline bool unreserve_cpu(int cpu) {
     return detail::reservation_owner().release(cpu, false);
 }
 
+/// A failed explicit release keeps ownership while the guard is alive.
 class ScopedCpuReservation {
     int cpu_;
 
@@ -267,11 +292,12 @@ public:
     ScopedCpuReservation(const ScopedCpuReservation&) = delete;
     ScopedCpuReservation& operator=(const ScopedCpuReservation&) = delete;
     ~ScopedCpuReservation() {
-        if (valid()) release();
+        if (valid()) detail::reservation_owner().release(cpu_, true, true);
     }
     bool valid() const noexcept { return cpu_ >= 0; }
     bool release() {
-        if (!valid() || !detail::reservation_owner().release(cpu_, true)) return false;
+        if (!valid()) return detail::result(ErrorCode::NotOwner);
+        if (!detail::reservation_owner().release(cpu_, true)) return false;
         cpu_ = -1;
         return true;
     }
