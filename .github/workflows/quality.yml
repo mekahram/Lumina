@@ -36,8 +36,10 @@ jobs:
         run: git ls-files -z '*.cpp' '*.hpp' | xargs -0 clang-format-18 --dry-run -Werror
       - name: Check standalone headers and runtime
         run: |
+          # Concurrent test workers share gcov counters.
           cmake -S . -B checks -DLAT_BUILD_EXAMPLES=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=--coverage -DLAT_INSTRUMENT_MAX_THREADS=1
+            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="--coverage -fprofile-update=atomic" \
+            -DLAT_INSTRUMENT_MAX_THREADS=1
           cmake --build checks --target lat_check_headers -j 4
           clang-tidy-18 -p checks src/*.cpp tests/test_scope.cpp tests/test_cpu.cpp
       - name: Run coverage with one classic Mode B worker slot
