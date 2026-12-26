@@ -44,7 +44,9 @@ jobs:
         run: |
           cmake --build checks -j 4
           ctest --test-dir checks --output-on-failure -R '^(cpu|cpu_reservation|scope|trace|metrics|timepoint|instrument|trace_hooks|release_timing|calibration_isolation|trace_reports|histogram|timeseries)$'
-          gcovr --root . --filter 'include/lat/' --filter 'src/' --print-summary --html-details checks/coverage.html checks
+          # Native and LAT_FORCE_CHRONO builds define the same Clock methods on different lines.
+          gcovr --root . --filter 'include/lat/' --filter 'src/' --merge-mode-functions=separate \
+            --print-summary --html-details checks/coverage.html checks
       - uses: actions/upload-artifact@v4
         with:
           name: cpp-coverage
