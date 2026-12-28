@@ -91,6 +91,31 @@ int main() {
     CHECK(slurp(json).find("\"slice_ms\": 1.250") != std::string::npos);
     CHECK(std::setlocale(LC_NUMERIC, previous.c_str()) != nullptr);
 
+    // All samples below the clock overhead should form a single zero bucket.
+    entries.clear();
+    auto short_calls = std::make_unique<lat::Histogram<>>();
+    short_calls->record(2);
+    short_calls->record(5);
+    entries.push_back({"a\\b\nc\t\x01", std::move(short_calls), {2, 5}});
+    entries.push_back({"empty", std::make_unique<lat::Histogram<>>()});
+    const lat::ProfileMeta loss{"instrument", "mock", 1.0, 10.0, 2.0, 1, 2, 3};
+    CHECK(lat::write_profile(entries, conv, 10, loss, json));
+    const auto text = slurp(json);
+    CHECK(text.find(R"("name": "a\\b\nc\t\u0001")") != std::string::npos);
+    CHECK(text.find("\"buckets\": [[0.00, 2]]") != std::string::npos);
+    CHECK(text.find("\"samples_ns\": [0.00, 0.00]") != std::string::npos);
+    CHECK(text.find("\"buckets\": []") != std::string::npos);
+    CHECK(lat::write_profile(entries, conv, 10, loss, csv));
+    const auto table = slurp(csv);
+    CHECK(table.find("rejected=1 dropped=2 dropped_stacks=3") != std::string::npos);
+    CHECK(table.find("empty,0,0.0,0.00,0.00,") != std::string::npos);
+
+    // A regular file cannot serve as a parent directory, even when running as root.
+    CHECK(!lat::write_profile(entries, conv, 0, meta, csv + "/bad.csv"));
+    CHECK(!lat::write_profile(entries, conv, 0, meta, csv + "/bad.json"));
+    CHECK(!lat::write_timeseries_json(ts, csv + "/bad.json"));
+    CHECK(slurp(csv) == table);
+
     std::remove(csv.c_str());
     std::remove(json.c_str());
     std::remove(json2.c_str());

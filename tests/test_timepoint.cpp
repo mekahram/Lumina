@@ -45,6 +45,8 @@ int main() {
     CHECK(m.record(a, c) && m.sample(0).ticks() == 70);
     CHECK(!m.save("", conv));
     CHECK(!lat::save_measurements("invalid.json", {nullptr}, conv));
+    CHECK(!lat::save_measurements("invalid.json", {}, conv));
+    CHECK(!lat::save_measurements("invalid.json", {&m}, lat::TickConverter(0)));
 
     static lat::Stopwatch timer;
     CHECK(!timer.elapsed().valid() && !timer.lap().valid() && !timer.stop().valid());

@@ -1,6 +1,7 @@
 // Adım 4 testleri (Mod A): slot paylaşımı, thread birleştirme, RAII.
 #include <lat/lat.hpp>
 #include <cstdio>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -63,6 +64,18 @@ int main() {
     CHECK(count_of("tiny") == 41564);
     lat::profile_reset();
     CHECK(count_of("tiny") == 0);
+
+    // Reset clears counts but preserves the slots cached at existing call sites.
+    auto& registry = lat::detail::ScopeRegistry::get();
+    for (int i = 2; i < lat::detail::kMaxSlots; ++i) {
+        const auto label = "slot-" + std::to_string(i);
+        CHECK(registry.slot_for(label.c_str()) == i);
+    }
+    CHECK(registry.slot_for("extra") == -1);
+    { LAT_SCOPE("extra"); }
+    tiny_elsewhere();
+    const auto entries = registry.collect();
+    CHECK(entries.size() == 1 && entries[0].name == "tiny" && entries[0].hist->count() == 1);
 
     if (failures == 0) std::printf("OK: scope testleri geçti\n");
     return failures == 0 ? 0 : 1;

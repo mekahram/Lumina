@@ -52,7 +52,7 @@ int main() {
     // Registered before the process owner is initialized, so this runs after cleanup.
     CHECK(std::atexit([] {
               CHECK(reserved == 2);
-              CHECK(acquired == 5 && released == 5);
+              CHECK(acquired == 7 && released == 7);
           }) == 0);
     static_assert(!std::is_copy_constructible_v<lat::ScopedCpuReservation>);
     CHECK(lat::supports_cpu_reservation());
@@ -78,7 +78,21 @@ int main() {
     deny_release = false;
     CHECK(lat::unreserve_cpu(2) && !lat::unreserve_cpu(2));
     CHECK(!lat::detail::reservation_owner().acquire(3, false, [](int) noexcept { return false; }));
+    CHECK(lat::last_error() == lat::ErrorCode::PinFailed);
     CHECK(reserved == 2 && released == 3);
+    // Failed pinning and failed rollback must leave a recoverable reservation.
+    deny_release = true;
+    CHECK(!lat::detail::reservation_owner().acquire(2, false, [](int) noexcept { return false; }));
+    CHECK(lat::last_error() == lat::ErrorCode::ReleaseFailed && reserved == 6);
+    CHECK(!lat::reserve_cpu(3) && lat::last_error() == lat::ErrorCode::CpuAlreadyReserved);
+    deny_release = false;
+    CHECK(lat::unreserve_cpu(2) && reserved == 2);
+    {
+        lat::ScopedCpuReservation guard(3);
+        CHECK(guard.valid() && guard.release() && !guard.valid());
+        CHECK(!guard.release() && lat::last_error() == lat::ErrorCode::NotOwner);
+    }
+    CHECK(reserved == 2 && released == 5);
     {
         lat::ScopedCpuReservation guard(3);
         CHECK(guard.valid());
@@ -92,6 +106,6 @@ int main() {
     deny_release = false;
     CHECK(lat::unreserve_cpu(3) && lat::last_error() == lat::ErrorCode::Success);
     CHECK(lat::reserve_cpu(3));
-    CHECK(reserved == 10 && released == 4);
+    CHECK(reserved == 10 && released == 6);
     return 0;
 }

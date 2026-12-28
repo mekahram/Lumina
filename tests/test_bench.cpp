@@ -1,6 +1,7 @@
 // Adım 5 testleri: Bench örnek sayısı, do_not_optimize'ın işi korması, pinning.
 #include <lat/lat.hpp>
 #include <cstdio>
+#include <limits>
 
 static int failures = 0;
 #define CHECK(cond)                                                                                \
@@ -81,6 +82,10 @@ int main() {
     b.options().max_batch = 8;
     b.options().batch_target_ticks = -1;
     CHECK(b.choose_batch(noop) == 1);
+    // An unreachable target must respect a non-power-of-two batch limit.
+    b.options().max_batch = 7;
+    b.options().batch_target_ticks = std::numeric_limits<long>::max();
+    CHECK(b.choose_batch(noop) == 7);
 
 #if defined(__linux__)
     CHECK(!lat::pin_to_cpu(-1));

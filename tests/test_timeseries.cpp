@@ -75,6 +75,12 @@ int main() {
     invalid.start(0);
     invalid.record(std::numeric_limits<lat::ticks_t>::max(), 10);
     CHECK(invalid.dropped() == 1 && invalid.total_calls() == 0);
+    lat::TimeSeries<> minimal("minimal", lat::TickConverter(0), -1, 0);
+    CHECK(minimal.slice_ms() == 50.0 && minimal.max_slices() == 1);
+    minimal.start(10);
+    minimal.record(9, 3);
+    minimal.record(11, 4);
+    CHECK(minimal.slice(0).min() == 3 && minimal.total_calls() == 1 && minimal.dropped() == 1);
 
     ts.reset();
     CHECK(ts.slice_count() == 0 && ts.total_calls() == 0 && ts.dropped() == 0);

@@ -56,13 +56,19 @@ int main() {
     auto r_zero = lat::run_at_rate("zero", 1000.0, 0, [] {}, conv, ov);
     CHECK(r_zero.service->count() == 0 && r_zero.response->count() == 0);
 
-    int invalid_calls = 0;
+    int calls = 0;
+    auto work = [&] { ++calls; };
     for (double rate : {std::numeric_limits<double>::quiet_NaN(),
                         std::numeric_limits<double>::infinity(), 1e-300, 1e-15}) {
-        auto bad = lat::run_at_rate("invalid", rate, 10, [&] { ++invalid_calls; }, conv);
+        auto bad = lat::run_at_rate("invalid", rate, 10, work, conv);
         CHECK(bad.service->count() == 0 && bad.response->count() == 0);
     }
-    CHECK(invalid_calls == 0);
+    auto missing_clock = lat::run_at_rate("no clock", 1000, 2, work, lat::TickConverter(0.0));
+    CHECK(missing_clock.service->count() == 0 && missing_clock.response->count() == 0);
+    CHECK(calls == 0);
+    // With a valid clock, the same workload must run exactly once per request.
+    auto valid = lat::run_at_rate("valid", 1000, 2, work, conv);
+    CHECK(calls == 2 && valid.service->count() == 2 && valid.response->count() == 2);
 
     if (failures == 0) std::printf("OK: rate testleri geçti\n");
     return failures == 0 ? 0 : 1;

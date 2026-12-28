@@ -1,0 +1,117 @@
+// State transitions and capacity failures must leave the recorder usable.
+#include <lat/trace.hpp>
+#include <cstdio>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <thread>
+
+#define CHECK(expr)                                                                                \
+    do {                                                                                           \
+        if (!(expr)) {                                                                             \
+            std::fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr);                      \
+            return 1;                                                                              \
+        }                                                                                          \
+    } while (false)
+
+namespace recorder = lat::profiler;
+using lat::ErrorCode;
+using lat::last_error;
+
+static std::string read_capture() {
+    std::ifstream file("trace-limits.json");
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+int main() {
+    recorder::reset();
+    recorder::resume();
+    CHECK(!recorder::running());
+    CHECK(!recorder::save("trace-limits.json") && last_error() == ErrorCode::InvalidState);
+    CHECK(!lat::set_thread_name("early") && last_error() == ErrorCode::InvalidState);
+
+    const lat::Config config{1, 3, 2, 16};
+    for (auto field : {&lat::Config::max_threads, &lat::Config::max_functions,
+                       &lat::Config::max_stack_depth, &lat::Config::events_per_thread}) {
+        auto invalid = config;
+        invalid.*field = 0;
+        CHECK(!lat::initialize(invalid) && last_error() == ErrorCode::InvalidConfig);
+        if (sizeof(std::size_t) > 4 && field != &lat::Config::events_per_thread) {
+            invalid.*field = std::numeric_limits<std::size_t>::max();
+            CHECK(!lat::initialize(invalid) && last_error() == ErrorCode::InvalidConfig);
+        }
+    }
+
+    CHECK(lat::initialize(config));
+    const auto bytes = recorder::storage_bytes();
+    CHECK(bytes > 0);
+    auto tight = config;
+    tight.memory_limit = bytes;
+    CHECK(lat::initialize(tight));
+    --tight.memory_limit;
+    CHECK(!lat::initialize(tight) && last_error() == ErrorCode::MemoryLimitExceeded);
+    tight.events_per_thread = std::numeric_limits<std::size_t>::max();
+    CHECK(!lat::initialize(tight) && last_error() == ErrorCode::MemoryLimitExceeded);
+    CHECK(recorder::storage_bytes() == bytes);
+
+    CHECK(!lat::set_thread_name(nullptr) && last_error() == ErrorCode::InvalidConfig);
+    CHECK(lat::set_thread_name("owner"));
+    CHECK(recorder::start());
+    CHECK(!lat::initialize(config) && last_error() == ErrorCode::InvalidState);
+    recorder::resume();
+    { LAT_TRACE_SCOPE("discarded"); }
+    recorder::pause();
+    recorder::pause();
+    recorder::reset();
+    CHECK(!recorder::running());
+    CHECK(recorder::save("trace-limits.json"));
+    CHECK(read_capture().find("\"events\":[]") != std::string::npos);
+    recorder::resume();
+
+    bool rejected = false;
+    std::thread worker([&] {
+        rejected = !lat::set_thread_name("extra") && last_error() == ErrorCode::ThreadLimitExceeded;
+        LAT_TRACE_SCOPE("no lane");
+    });
+    worker.join();
+    CHECK(rejected && last_error() == ErrorCode::Success);
+
+    // One label with different budgets occupies distinct slots. Losing a new
+    // label must not prevent recording an existing one in the full table.
+    static const char shared[] = "work";
+    { recorder::Scope ignored(nullptr); }
+    { recorder::Scope normal(shared); }
+    { recorder::Scope limited(shared, std::chrono::seconds(60)); }
+    { LAT_TRACE_SCOPE("third"); }
+    { LAT_TRACE_SCOPE("over capacity"); }
+    { recorder::Scope repeat(shared); }
+    recorder::stop();
+    CHECK(recorder::save("trace-limits.json"));
+    const auto data = read_capture();
+    CHECK(data.find("\"rejected\":2,") != std::string::npos);
+    CHECK(data.find("\"dropped\":1,") != std::string::npos);
+    CHECK(data.find("\"budget_ns\":60000000000,\"violations\":0,\"value\":0,\"calls\":1,") !=
+          std::string::npos);
+    CHECK(data.find("\"budget_ns\":0,\"violations\":0,\"value\":0,\"calls\":2,") !=
+          std::string::npos);
+    for (auto label : {"discarded", "no lane", "over capacity"})
+        CHECK(data.find(label) == std::string::npos);
+
+    // A failed start must leave the coordinator free to start another capture.
+    std::thread other(
+        [&] { rejected = !recorder::start() && last_error() == ErrorCode::ThreadLimitExceeded; });
+    other.join();
+    CHECK(rejected && recorder::start());
+    { LAT_TRACE_SCOPE("fresh"); }
+    recorder::stop();
+    CHECK(recorder::save("trace-limits.json"));
+    const auto fresh = read_capture();
+    CHECK(fresh.find("\"rejected\":0,") != std::string::npos);
+    CHECK(fresh.find("\"dropped\":0,") != std::string::npos);
+    CHECK(fresh.find("\"name\":\"fresh\"") != std::string::npos);
+    CHECK(fresh.find("\"name\":\"work\"") == std::string::npos);
+    std::remove("trace-limits.json");
+    return 0;
+}
