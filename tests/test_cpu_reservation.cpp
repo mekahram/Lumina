@@ -56,6 +56,18 @@ int main() {
           }) == 0);
     static_assert(!std::is_copy_constructible_v<lat::ScopedCpuReservation>);
     CHECK(lat::supports_cpu_reservation());
+    // SDKs ship both change signatures. Partial success cannot grant a lease.
+    CHECK(lat::detail::vx_change([](cpuset_t) -> STATUS { return OK; }, 4));
+    CHECK(!lat::detail::vx_change([](cpuset_t) -> STATUS { return -1; }, 4));
+    CHECK(!lat::detail::vx_change(
+        [](cpuset_t, cpuset_t* changed) -> STATUS {
+            *changed = 2;
+            return OK;
+        },
+        4));
+    lat::detail::VxReservation backend;
+    CHECK(!backend.acquire(-1) && lat::last_error() == lat::ErrorCode::InvalidCpu);
+    CHECK(backend.release(3) && released == 0);
     CHECK(lat::reserved_cpus() == std::vector<int>{1});
     CHECK((lat::available_cpus() == std::vector<int>{0, 2, 3}));
     for (int cpu : {-1, 0, 1, 4, INT_MAX}) {

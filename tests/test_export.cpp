@@ -114,6 +114,44 @@ int main() {
     CHECK(!lat::write_timeseries_json(ts, csv + "/bad.json"));
     CHECK(slurp(csv) == table);
 
+    // Mixed profiles leave the raw columns empty for legacy entries. A zero
+    // interval must still yield a finite overhead ratio in both formats.
+    lat::detail::ClassicSamples zero;
+    zero.record({}, {0, 0, 0, 0});
+    entries.insert(entries.begin(), zero.entry("zero"));
+    CHECK(lat::write_profile_csv(entries, conv, 0, meta, csv.c_str()));
+    const auto mixed = slurp(csv);
+    CHECK(mixed.find(",0.000000\n") != std::string::npos);
+    CHECK(mixed.find(",,,,,,,,,,\n") != std::string::npos);
+    CHECK(lat::write_profile_json(entries, conv, 0, meta, json.c_str()));
+    CHECK(slurp(json).find("\"overhead_ratio\": 0.000000") != std::string::npos);
+    // A real device that opens successfully but fails on flush/close.
+#if defined(__linux__)
+    CHECK(!lat::write_profile_csv(entries, conv, 0, meta, "/dev/full"));
+    CHECK(!lat::write_profile_json(entries, conv, 0, meta, "/dev/full"));
+    CHECK(!lat::write_timeseries_json(ts, "/dev/full"));
+#endif
+
+    // Ranking is based on corrected totals. Truncation affects only display.
+    auto long_name = std::string(50, 'x');
+    auto slow = std::make_unique<lat::Histogram<>>();
+    slow->record(30);
+    entries.push_back({long_name, std::move(slow)});
+    auto* out = std::tmpfile();
+    CHECK(out);
+    if (out) {
+        lat::print_profile(entries, conv, 10, out, 1);
+        std::rewind(out);
+        char buf[1024]{};
+        const auto n = std::fread(buf, 1, sizeof(buf), out);
+        std::fclose(out);
+        const std::string report(buf, n);
+        CHECK(entries.front().name == long_name);
+        CHECK(report.find(std::string(33, 'x') + "...") != std::string::npos);
+        CHECK(report.find("3 satir daha") != std::string::npos);
+        CHECK(report.find("empty") == std::string::npos);
+    }
+
     std::remove(csv.c_str());
     std::remove(json.c_str());
     std::remove(json2.c_str());

@@ -20,8 +20,8 @@ jobs:
       - name: Exercise recorder and worker lifetimes
         run: |
           cmake --build checks -j 4 --target test_scope test_instrument test_instrument_filters \
-            test_trace test_trace_limits test_metrics test_cpu_reservation test_trace_hooks test_release test_calibration
-          ctest --test-dir checks --output-on-failure -R '^(scope|instrument|instrument_filters|trace|trace_limits|metrics|cpu_reservation|trace_hooks|release_timing|calibration_isolation)$' --output-junit "$RUNNER_TEMP/runtime.xml"
+            test_trace test_trace_limits test_trace_recovery test_instrument_recovery test_metrics test_cpu_reservation test_trace_hooks test_release test_calibration
+          ctest --test-dir checks --output-on-failure -R '^(scope|instrument|instrument_filters|trace|trace_limits|trace_recovery|instrument_recovery|metrics|cpu_reservation|trace_hooks|release_timing|calibration_isolation)$' --output-junit "$RUNNER_TEMP/runtime.xml"
       - name: Exercise benchmark references and time series
         if: matrix.sanitizer != 'thread'
         run: |

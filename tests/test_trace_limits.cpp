@@ -47,6 +47,14 @@ int main() {
     CHECK(lat::initialize(config));
     const auto bytes = recorder::storage_bytes();
     CHECK(bytes > 0);
+    // Fit the lane and function table but exhaust the budget on frames.
+    for (auto field : {&lat::Config::max_functions, &lat::Config::max_stack_depth}) {
+        auto impossible = config;
+        impossible.memory_limit = bytes;
+        impossible.*field = 100000;
+        CHECK(!lat::initialize(impossible) && last_error() == ErrorCode::MemoryLimitExceeded);
+        CHECK(recorder::storage_bytes() == bytes);
+    }
     auto tight = config;
     tight.memory_limit = bytes;
     CHECK(lat::initialize(tight));

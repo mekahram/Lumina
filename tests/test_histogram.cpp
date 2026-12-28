@@ -28,6 +28,10 @@ static std::uint64_t ref_percentile(const std::vector<std::uint64_t>& sorted, do
 }
 
 int main() {
+    lat::Histogram<> uncompensated;
+    uncompensated.record_corrected(7, 0);
+    CHECK(uncompensated.count() == 1 && uncompensated.total() == 7);
+    CHECK(uncompensated.percentile(99.99) == 7);
     // 1) Kovalar boşluksuz ve örtüşmesiz: her kova bir öncekinin bittiği yerden başlar.
     bool contiguous = true;
     for (std::size_t i = 1; i < H::kBucketCount; ++i)

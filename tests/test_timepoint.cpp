@@ -1,6 +1,8 @@
 #include <lat/measurements.hpp>
 #include <lat/timeline.hpp>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <limits>
 #include <type_traits>
 
@@ -75,7 +77,17 @@ int main() {
     CHECK(marks.size() == 0 && marks.mark("Start") && marks.mark("End"));
     CHECK(marks.previous(1).valid());
 
+    // Both native and chrono variants can run concurrently under CTest.
+#ifdef LAT_FORCE_CHRONO
+    const char* path = "timeline-chrono.json";
+#else
+    const char* path = "timeline-native.json";
+#endif
     lat::Timeline<3, 2> timeline;
+    CHECK(!timeline.save(path, conv));
+    CHECK(timeline.begin_iteration() && !timeline.mark("", a));
+    CHECK(timeline.dropped() == 1);
+    timeline.reset();
     CHECK(!timeline.end_iteration() && !timeline.mark("idle", a));
     CHECK(!timeline.point(0, 0) && !timeline.duration(0, 0, 2).valid());
     CHECK(timeline.begin_iteration() && timeline.mark("A", a));
@@ -96,11 +108,29 @@ int main() {
     CHECK(timeline.mark("C", c) && !timeline.mark("D", c));
     CHECK(timeline.size() == 1 && timeline.dropped() == 7);
     CHECK(timeline.begin_iteration() && timeline.begin_iteration());
-    CHECK(timeline.mark("A", TimePoint(top - 1)) && timeline.mark("B", TimePoint(top)));
+    CHECK(!timeline.save(path, conv));
+    const std::string label = "A";  // Equal content, different storage.
+    CHECK(timeline.mark(label.c_str(), TimePoint(top - 1)) && timeline.mark("B", TimePoint(top)));
     CHECK(timeline.mark("C", TimePoint(top)) && timeline.end_iteration());
     CHECK(!timeline.begin_iteration() && timeline.size() == 2 && timeline.dropped() == 9);
     CHECK(timeline.duration(1, 0, 2).ticks() == 1 && timeline.duration(1, 1, 2).valid());
     CHECK(!timeline.save("", conv));
+    CHECK(!timeline.save(path, lat::TickConverter(0)));
+    CHECK(timeline.save(path, conv));
+    {
+        std::ifstream in(path);
+        std::ostringstream out;
+        out << in.rdbuf();
+        const auto json = out.str();
+        CHECK(json.find(R"("ticks_per_ns":2,"dropped":9,"names":["A","B","C"])") !=
+              std::string::npos);
+        CHECK(json.find("[\"100\",\"120\",\"170\"],\n[\"18446744073709551614\","
+                        "\"18446744073709551615\",\"18446744073709551615\"]") != std::string::npos);
+    }
+    CHECK(std::remove(path) == 0);
+#if defined(__linux__)
+    CHECK(!timeline.save("/dev/full", conv));
+#endif
     timeline.reset();
     CHECK(timeline.size() == 0 && timeline.dropped() == 0 && !timeline.point(0, 0));
     CHECK(timeline.begin_iteration() && timeline.mark("X") && timeline.mark("Y"));

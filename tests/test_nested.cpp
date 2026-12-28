@@ -84,10 +84,12 @@ int main() {
     const auto slot = lat::detail::ScopeRegistry::get().slot_for("overlap");
     auto first = std::make_unique<lat::ScopeTimer>(slot);
     auto second = std::make_unique<lat::ScopeTimer>(slot);
+    auto third = std::make_unique<lat::ScopeTimer>(slot);
     first.reset();
+    third.reset();
     second.reset();
     const auto overlap = lat::detail::ScopeRegistry::get().collect();
-    CHECK(overlap.size() == 1 && overlap[0].hist->count() == 2);
-    CHECK(overlap[0].timing.children == 0);
+    CHECK(overlap.size() == 1 && overlap[0].hist->count() == 3);
+    CHECK(overlap[0].timing.children == 1);
     return 0;
 }
