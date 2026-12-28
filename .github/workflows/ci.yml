@@ -3,6 +3,7 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_call:
 
 jobs:
   windows-cpu:
@@ -10,8 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -A x64 -DLAT_BUILD_TRACE=ON -DLAT_BUILD_INSTRUMENT=OFF -DLAT_BUILD_EXAMPLES=OFF
-      - run: cmake --build build --config Release --target test_cpu test_cpu_reservation test_scope test_trace test_metrics test_timepoint test_timepoint_chrono
-      - run: ctest --test-dir build -C Release -R '^(cpu|cpu_reservation|scope|trace|metrics|timepoint|timepoint_chrono)$' --output-on-failure
+      - run: cmake --build build --config Release --target test_cpu test_cpu_reservation test_scope test_trace test_trace_limits test_metrics test_timepoint test_timepoint_chrono
+      - run: ctest --test-dir build -C Release -R '^(cpu|cpu_reservation|scope|trace|trace_limits|metrics|timepoint|timepoint_chrono)$' --output-on-failure --output-junit "$env:RUNNER_TEMP/windows.xml"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        with:
+          name: release-tests-windows
+          path: ${{ runner.temp }}/windows.xml
+          if-no-files-found: error
 
   build-test:
     strategy:
@@ -43,7 +50,7 @@ jobs:
       - name: Test
         # Paylaşılan CI makineleri gürültülüdür; zamanlamaya bağlı testler
         # nadiren takılabilir, bu yüzden bir kez tekrar deniyoruz.
-        run: cd build && ctest --output-on-failure --repeat until-pass:2
+        run: cd build && ctest --output-on-failure --repeat until-pass:2 --output-junit "$RUNNER_TEMP/main.xml"
       - name: Demos
         run: |
           ./build/clock_demo
@@ -84,8 +91,8 @@ jobs:
       - name: Exercise bounded recording and offline reports
         run: |
           cmake -S . -B bounded -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DLAT_REALTIME_SAFE=ON
-          cmake --build bounded -j --target trace_demo mode_b_demo test_metrics test_trace test_trace_hooks
-          ctest --test-dir bounded -R '^(metrics|trace|trace_hooks|mode_b_demo|mode_b_capture|mode_b_reports)$' --output-on-failure
+          cmake --build bounded -j --target trace_demo mode_b_demo test_metrics test_trace test_trace_limits test_trace_hooks
+          ctest --test-dir bounded -R '^(metrics|trace|trace_limits|trace_hooks|mode_b_demo|mode_b_capture|mode_b_reports)$' --output-on-failure --output-junit "$RUNNER_TEMP/bounded.xml"
           ./bounded/trace_demo
           python3 tools/plot_profile.py session.lat -o report.html
           python3 tools/plot_profile.py session.json --kind perfetto -o chrome.json
@@ -99,3 +106,11 @@ jobs:
           cmake -S tests/consumer -B header-app -DCMAKE_PREFIX_PATH="$PWD/header-install" -DHEADER_ONLY=ON
           cmake --build header-app -j
           ./header-app/app_scope
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        with:
+          name: release-tests-${{ matrix.os }}-${{ matrix.cxx }}
+          path: |
+            ${{ runner.temp }}/main.xml
+            ${{ runner.temp }}/bounded.xml
+          if-no-files-found: error

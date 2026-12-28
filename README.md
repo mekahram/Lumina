@@ -521,7 +521,18 @@ cmake --build build/quality --target lat_check_headers -j
 cmake --build build/quality --target lat_api_docs
 ```
 
-[Kalite iş akışı](.github/workflows/quality.yml) bağımsız başlık derlemelerini, biçimlendirmeyi, statik analizi ve sanitizer testlerini çalıştırır. Seçili C++ testlerinin kapsama raporunu `cpp-coverage` adıyla saklar. PR denetimi aynı makinede taban sürümünü ve adayı beşer kez dönüşümlü ölçer. Toplu histogram ve manuel kapsam ölçümlerinin ortalama p50 değeri taban değerin 1,30 katını 10 ns'den fazla aşarsa denetim başarısız olur. Bunlar paylaşımlı CI makineleri için başlangıç eşikleridir.
+[Kalite iş akışı](.github/workflows/quality.yml) bağımsız başlık derlemelerini, biçimlendirmeyi, statik analizi ve sanitizer testlerini çalıştırır. Kapsama ölçümü için Ubuntu üzerinde örnek uygulamaları kapatır, klasik Mod B'yi tek kayıt alanıyla derler ve bu yapılandırmadaki tüm CTest testlerini çalıştırır. GitHub Actions'taki `cpp-coverage` arşivini açıp `coverage.html` üzerinden dosya ve satır bazında çalışmayan dalları inceleyebilirsin. Derleyicilerin ürettiği dallar farklı olabildiği için oranları aynı platform ve derleyiciyle karşılaştır.
+
+PR denetimi aynı makinede taban sürümünü ve adayı beşer kez dönüşümlü ölçer. Toplu histogram ve manuel kapsam ölçümlerinin ortalama p50 değeri taban değerin 1,30 katını 10 ns'den fazla aşarsa denetim başarısız olur. Bunlar paylaşımlı CI makineleri için başlangıç eşikleridir.
+
+### Sürüm kalite raporu
+
+GitHub Releases üzerinden bir sürüm veya ön sürüm yayımlandığında [Release quality](.github/workflows/release-quality.yml) o etiketteki commit için CI ve Quality kontrollerini çalıştırır. Yalnızca etiket oluşturmak raporu yayımlamaz. Tüm kontroller geçince sürüm notlarına İngilizce bir **Quality report** bölümü eklenir. Bu bölümde commit ve Actions bağlantıları, Ubuntu 24.04/GCC üzerinde satır, fonksiyon ve dal kapsamı ile yapılandırma başına geçen ve atlanan CTest testleri yer alır. Farklı yapılandırmalarda tekrarlanan testler ayrı sayılır.
+
+Dosya ve satır ayrıntıları için sürümdeki `lumina-coverage-<commit>.zip` arşivini çıkarıp `coverage.html` dosyasını aç. Arşiv ayrıca makine tarafından okunabilir `coverage.json` içerir. Değiştirilemez sürümlerde (immutable releases) arşiv yalnızca Actions çalışmasının saklama süresi boyunca indirilebilir.
+
+- **Önizleme** için Actions → Release quality → Run workflow yolunu izle. Bu işlem özeti ve arşivi üretir, sürüm oluşturmaz ve sürüm notlarını değiştirmez.
+- **Yeniden çalıştırmak** için ilgili sürümün Actions çalışmasını kullan. Otomatik bölüm güncellenir, elle yazdığın notlar korunur ve aynı commit için mevcut arşivin üzerine yazılmaz. Etiket başka bir commit'e taşınmışsa güncelleme durur.
 
 ## Ayrıntılı kılavuzlar
 
