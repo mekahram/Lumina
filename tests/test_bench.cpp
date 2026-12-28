@@ -1,5 +1,6 @@
 // Adım 5 testleri: Bench örnek sayısı, do_not_optimize'ın işi korması, pinning.
 #include <lat/lat.hpp>
+#include <algorithm>
 #include <cstdio>
 #include <limits>
 
@@ -44,8 +45,8 @@ int main() {
     b.run("counter", [&] { ++calls; });
     CHECK(calls == 10 + 1000);  // warm-up + en az 1000 örnek
 
-    // Toplu ölçüm: çok kısa bir işte otomatik batch > 1 olmalı ve
-    // batch'e bölünmüş değer, tek tek ölçülenden kaba olmamalı.
+    // One call can already reach the default target in a coverage build.
+    // Check automatic sizing, sample accounting and units at every optimization level.
     b.options().batch = 0;
     b.options().iterations = 200000;
     std::uint64_t v = 1;
@@ -55,8 +56,19 @@ int main() {
     });
     std::printf("tiny: otomatik batch = %ld, p50 = %.2f ns\n", rb.batch,
                 rb.conv.to_ns(rb.hist->percentile(50)));
+    CHECK(rb.batch >= 1 && rb.batch <= b.options().max_batch);
+    CHECK((rb.batch & (rb.batch - 1)) == 0);
+    if (rb.batch > 0) {
+        const auto expected = std::max(1000L, b.options().iterations / rb.batch);
+        CHECK(rb.hist->count() + static_cast<std::uint64_t>(rb.migrated) ==
+              static_cast<std::uint64_t>(expected));
+    }
+    CHECK(rb.conv.ticks_per_ns() == b.converter().ticks_per_ns() * lat::kSubTicks);
+#ifdef NDEBUG
+    // Performance expectations apply to optimized builds.
     CHECK(rb.batch > 1);
     CHECK(rb.conv.to_ns(rb.hist->percentile(50)) < 50.0);
+#endif
 
     // Elle batch: 1000 örnek x 8 çağrı.
     b.options().batch = 8;
