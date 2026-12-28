@@ -33,14 +33,31 @@ class ReleaseReport(unittest.TestCase):
             "line_total": 10, "line_covered": 8, "branch_total": 3,
             "branch_covered": 2, "function_total": 10, "function_covered": 10,
         }))
+        (coverage / "coverage.no-throw.html").write_text("filtered")
+        (coverage / "coverage.no-throw.json").write_text(json.dumps({
+            "branch_total": 2, "branch_covered": 2,
+        }))
         self.text = report.build(self.root, self.output, "Test run")
 
     def test_summary_and_public_files(self):
         self.assertIn("Branches | 2 / 3 | **66.7%**", self.text)
+        self.assertIn("Branches excluding exception edges | 2 / 2 | **100.0%**", self.text)
         self.assertIn("Ubuntu · Clang | 2 | 2", self.text)
         self.assertIn("**Total** | **11** | **11**", self.text)
         with zipfile.ZipFile(self.output / "coverage.zip") as archive:
-            self.assertEqual(set(archive.namelist()), {"coverage.html", "coverage.json"})
+            self.assertEqual(set(archive.namelist()), {"coverage.html", "coverage.json",
+                                                       "coverage.no-throw.html", "coverage.no-throw.json"})
+
+    def test_invalid_filtered_coverage(self):
+        path = self.root / "cpp-coverage/coverage.no-throw.json"
+        for covered, total in ((0, 0), (3, 3), (2, 4), (0, 2)):
+            with self.subTest(covered=covered, total=total):
+                path.write_text(json.dumps({"branch_covered": covered, "branch_total": total}))
+                with self.assertRaises(ValueError):
+                    report.build(self.root, self.output, "test")
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            report.build(self.root, self.output, "test")
 
     def test_ctest_disabled_and_runtime_skip(self):
         path = self.root / "skips.xml"

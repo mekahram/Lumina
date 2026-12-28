@@ -42,14 +42,28 @@ def counts(path):
     return len(tests) - skipped, skipped
 
 
-def render(coverage, rows, platform, links):
-    lines = ["## Quality report", "", links, "", f"### Coverage · {platform}", "",
-             "| Metric | Covered | Coverage |", "|---|---:|---:|"]
-    for key, name in (("line", "Lines"), ("function", "Functions"), ("branch", "Branches")):
-        n, total = coverage[key + "_covered"], coverage[key + "_total"]
+def coverage_table(directory):
+    full = json.loads((directory / "coverage.json").read_text())
+    filtered = json.loads((directory / "coverage.no-throw.json").read_text())
+    lines = ["| Metric | Covered | Coverage |", "|---|---:|---:|"]
+    for data, key, name in ((full, "line", "Lines"), (full, "function", "Functions"),
+                            (full, "branch", "Branches"),
+                            (filtered, "branch", "Branches excluding exception edges")):
+        n, total = data[key + "_covered"], data[key + "_total"]
         if not (0 <= n <= total and total > 0):
-            raise ValueError(f"Invalid {key} coverage")
+            raise ValueError(f"Invalid {name} coverage")
         lines.append(f"| {name} | {n:,} / {total:,} | **{100*n/total:.1f}%** |")
+    removed = full["branch_total"] - filtered["branch_total"]
+    if not 0 <= full["branch_covered"] - filtered["branch_covered"] <= removed:
+        raise ValueError("Filtered branch counts are inconsistent with the full report")
+    lines += ["", "Both branch metrics use the same test run. Only the last row excludes "
+              "edges marked as throws by GCC (`gcovr --exclude-throw-branches`)."]
+    return "\n".join(lines)
+
+
+def render(directory, rows, platform, links):
+    lines = ["## Quality report", "", links, "", f"### Coverage · {platform}", "",
+             coverage_table(directory)]
     lines += ["", "### CTest results", "", "| Configuration | Passed | Skipped |",
               "|---|---:|---:|"]
     for label, passed, skipped in rows:
@@ -65,10 +79,9 @@ def build(results, output, links, *, suites=SUITES, platform="Ubuntu 24.04 · GC
         runs = [counts(results / folder / name) for name in files]
         rows.append((label, sum(p for p, _ in runs), sum(s for _, s in runs)))
     directory = results / "cpp-coverage"
-    coverage = json.loads((directory / "coverage.json").read_text())
-    if not (directory / "coverage.html").is_file():
+    if not all((directory / name).is_file() for name in ("coverage.html", "coverage.no-throw.html")):
         raise ValueError("Missing HTML coverage report")
-    text = render(coverage, rows, platform, links)
+    text = render(directory, rows, platform, links)
     output.mkdir(exist_ok=True)
     (output / "quality.md").write_text(text + "\n")
     with zipfile.ZipFile(output / "coverage.zip", "w", zipfile.ZIP_DEFLATED) as archive:
@@ -141,7 +154,10 @@ def publish(event, repo, sha, output):
 if __name__ == "__main__":
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
     output = Path("report")
-    if sys.argv[1:] == ["build"]:
+    if sys.argv[1:] == ["coverage"]:
+        print("## Coverage · Ubuntu 24.04 · GCC · Debug\n")
+        print(coverage_table(Path("checks")))
+    elif sys.argv[1:] == ["build"]:
         base = f"{os.environ['GITHUB_SERVER_URL']}/{repo}"
         links = (f"[Commit {sha[:12]}]({base}/commit/{sha}) · "
                  f"[Actions run]({base}/actions/runs/{os.environ['GITHUB_RUN_ID']})")
@@ -151,4 +167,4 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["publish"] and os.environ["GITHUB_EVENT_NAME"] == "release":
         publish(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()), repo, sha, output)
     else:
-        sys.exit("Expected build or a published release event")
+        sys.exit("Expected coverage, build or a published release event")

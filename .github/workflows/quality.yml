@@ -58,8 +58,11 @@ jobs:
           cmake --build checks -j 4
           ctest --test-dir checks --output-on-failure --output-junit "$GITHUB_WORKSPACE/checks/coverage.tests.xml"
           # Native and LAT_FORCE_CHRONO builds define the same Clock methods on different lines.
-          gcovr --root . --filter 'include/lat/' --filter 'src/' --merge-mode-functions=separate \
-            --print-summary --json-summary checks/coverage.json --html-details checks/coverage.html checks
+          coverage=(--root . --filter 'include/lat/' --filter 'src/' --merge-mode-functions=separate --print-summary)
+          gcovr "${coverage[@]}" --json-summary checks/coverage.json --html-details checks/coverage.html checks
+          gcovr "${coverage[@]}" --exclude-throw-branches --json-summary checks/coverage.no-throw.json \
+            --html-details checks/coverage.no-throw.html checks
+          python3 .github/scripts/release_report.py coverage >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: cpp-coverage
