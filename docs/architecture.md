@@ -62,28 +62,25 @@
 
 ### İç içe çağrılar
 
-Her iş parçacığının kendi çağrı yığını vardır. Mod B her girişte başlangıç anını kaydeder.
-Çıkışta geçen süreyi fonksiyonun histogramına yazar ve doğrudan çağıranın alt çağrı
-toplamına bir kez ekler. Aynı fonksiyon kendisini çağırdığında da her giriş ayrı ölçülür.
+Her iş parçacığı kendi çağrı yığınını tutar. Her çağrıda gövdenin başlangıç ve bitiş anlarına ek olarak kayıt işlemlerinin başladığı ve alt çağrının sonuçlarının işlendiği anlar okunur. Dönüşte yalnızca doğrudan üst çağrının sayaçları güncellenir. Aynı fonksiyon kendini çağırdığında da her seviye ayrı hesaplanır.
 
-Örneğin tek bir iş parçacığında `A → B → C` çağrı zincirini düşün.
+- **Ham süre** gövdenin iki saat okuması arasındaki süredir. Alt çağrıların kayıt işlemleri bu aralığın içindedir.
+- **Düzeltilmiş kendi süresi** ham süreden doğrudan alt çağrıların kayıt işlemleri dahil tüm aralıklarını ve çağrının kendi saat okuma maliyetini çıkarır. Negatif sonuç sıfıra kırpılır.
+- **Düzeltilmiş kapsayıcı süre** kendi süresi ile doğrudan alt çağrıların düzeltilmiş kapsayıcı sürelerinin toplamıdır. Sonuç ham süreyi aşamaz.
 
-| Fonksiyon | Tablodaki kapsayıcı süre | Flame Graph için kendi süresi (Self) |
-|---|---:|---:|
-| A | 10 ms | 10 − 4 = 6 ms |
-| B | 4 ms | 4 − 1 = 3 ms |
-| C | 1 ms | 1 ms |
+`A → B → C` zincirinde B'nin düzeltilmiş süresi C'yi zaten içerir. A yalnızca B'nin sonucunu ekler. Örneğin düzeltilmiş kapsayıcı süreler 10, 4 ve 1 ms ise flame graph ağırlıkları sırasıyla 6, 3 ve 1 ms olur. Toplam 10 ms'dir. Gizli veya kaybolmuş olaylarda görünür yığından hesaplanan kendi süresi, tüm çağrıları kapsayan histogram özetinden farklı olabilir.
 
-A'nın 10 ms süresine B ve C dahildir. Tablo satırlarını toplarsan aynı zamanı
-birden fazla kez sayarsın. Flame Graph ham sayaç değerlerinden her çağrının doğrudan
-alt çağrılarını çıkarır. Bu örnekte kendi sürelerinin toplamı 10 ms olur.
-Grafikte A'nın genişliği alt çağrılarla birlikte 10 ms'yi gösterir.
+Mod B ve oturumlar düzeltmeyi her örnek için histogramdan önce yapar. Klasik Mod A da alt çağrıların maliyetini örnek başına çıkarır. `profile_save` ve `profile_report` ile verilen sabit saat maliyeti bu modda dışa aktarım sırasında uygulanır. Klasik Mod B'deki `hook_tax_ns` boş bir kanca çiftinin referans maliyetidir. Bu değer ikinci kez çıkarılmaz.
 
-Her ölçülen çağrıda giriş ve çıkış kancaları çalışır. Rapor oluşturulurken boş bir
-kanca çiftinin tipik maliyeti (`hook_tax_ns`) bir kez tahmin edilir. Tablodaki
-istatistikler saat okuma maliyetini düzeltir. Alt çağrıların kanca maliyeti
-çağıranın süresinde kalır. Bu yüzden çok kısa ve sık çağrılan fonksiyonlarda
-[derleme sırasında dışlama](integration.md#mod-b-filtreleri) faydalı olabilir.
+| JSON alanı | Anlamı |
+|---|---|
+| `total_ns`, `self_ns` | Düzeltilmiş kapsayıcı süre ve doğrudan yapılan işin toplam süresi |
+| `raw` | Ham toplam, kendi süresi ve yüzdelikler |
+| `child_calls`, `descendant_calls` | Tamamlanan doğrudan ve tüm alt çağrılar. Rapor filtresinin gizlediği çağrılar da sayılır. |
+| `instrumentation_overhead_ns`, `overhead_ratio` | Ham ve düzeltilmiş toplamın farkı ve bu farkın ham toplama oranı (0–1) |
+| `corrected_durations_ns` | JSON ve LAT1 oturumlarında `events` sırasıyla eşleşen düzeltilmiş süreler. Olayların kendi zamanları ham kalır. |
+
+Kayıt sırasında işlemci değişimi veya kesinti düzeltme tahminini etkileyebilir. Kancanın ilk ve son saat okumalarının dışında kalan işlemler, önbellek etkileri ve eksik çağrıların maliyeti tamamen ayrılamaz. Isınma turu kullan ve çok sık çağrılan küçük fonksiyonlar için [derleme filtrelerini](integration.md#mod-b-filtreleri) değerlendir.
 
 ---
 

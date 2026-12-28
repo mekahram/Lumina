@@ -123,7 +123,7 @@ bool initialize(Config c) {
     r.config = c;
     r.bytes = c.memory_limit - remaining;
     r.clock = calibrate();
-    r.overhead = r.clock.to_ns(measure_overhead().min);
+    r.clock_cost = measure_overhead().min;
     r.lanes = std::move(lanes);
     r.slots = std::move(slots);
     r.events = std::move(events);
@@ -204,7 +204,9 @@ std::uint64_t capture_epoch() noexcept {
     const auto current = epoch.load(std::memory_order_acquire);
     return current & 1 ? current : 0;
 }
-Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) noexcept {
+Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
+            std::uint64_t outer_start) noexcept {
+    const auto outer = outer_start ? outer_start : Clock::start();
     const auto current = epoch.load(std::memory_order_acquire);
     if (!(current & 1) || control || (!name && !fn)) return {};
     Lane* lane = acquire(false);
@@ -220,6 +222,7 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) n
     }
     auto& f = lane->stack[depth];
     auto slot = find_slot(*lane, name, fn, kind, budget);
+    f.timing = {outer};
     f.fn = fn;
     f.output = nullptr;
     if (slot < recorder.config.max_functions && lane->used < recorder.config.events_per_thread) {
@@ -229,7 +232,8 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn) n
     } else {
         ++lane->dropped;
     }
-    f.event = {Clock::start(), 0, 0, slot, depth, current_cpu(), -1};
+    const auto cpu = current_cpu();
+    f.event = {Clock::start(), 0, 0, 0, slot, depth, cpu, -1};
     return {current, depth};
 }
 
@@ -243,25 +247,43 @@ void leave(Token token, std::uint64_t value) noexcept {
     if (token.depth >= recorder.config.max_stack_depth) return;
     auto& frame = lane->stack[token.depth];
     auto& event = frame.event;
-    if (event.slot >= recorder.config.max_functions) return;
+    using lat::detail::NestedTiming;
     event.end = Clock::stop();
-    event.end_cpu = current_cpu();
-    event.value = value;
-    if (event.cpu != event.end_cpu) ++lane->migrations;
-    if (frame.output) *frame.output = event;
-    auto& slot = lane->slots[event.slot];
-    auto ns = static_cast<std::uint64_t>(
-        recorder.clock.to_ns(event.end > event.start ? event.end - event.start : 0));
-    if (slot.kind == Kind::period) {
-        ns = value > slot.budget ? value - slot.budget : slot.budget - value;
-        slot.violations += value > slot.budget;
-        slot.interval_min = std::min(slot.interval_min, value);
-        slot.interval_max = std::max(slot.interval_max, value);
-    } else if (slot.budget && ns > slot.budget) {
-        ++slot.violations;
+    const auto raw = NestedTiming::difference(event.end, event.start);
+    auto sample = frame.timing.finish(raw, recorder.clock_cost);
+    if (event.slot < recorder.config.max_functions) {
+        event.end_cpu = current_cpu();
+        event.value = value;
+        auto& slot = lane->slots[event.slot];
+        const bool point_metric = slot.kind == Kind::period || slot.kind == Kind::counter;
+        if (point_metric) sample.corrected = sample.self = 0;
+        event.corrected = sample.corrected;
+        if (event.cpu != event.end_cpu) ++lane->migrations;
+        if (frame.output) *frame.output = event;
+        auto ns = static_cast<std::uint64_t>(recorder.clock.to_ns(sample.corrected));
+        if (slot.kind == Kind::period) {
+            ns = value > slot.budget ? value - slot.budget : slot.budget - value;
+            slot.violations += value > slot.budget;
+            slot.interval_min = std::min(slot.interval_min, value);
+            slot.interval_max = std::max(slot.interval_max, value);
+        } else if (slot.budget && ns > slot.budget) {
+            ++slot.violations;
+        }
+        if (!point_metric) {
+            slot.raw.record(static_cast<std::uint64_t>(recorder.clock.to_ns(raw)));
+            auto totals = sample;
+            totals.raw_self = static_cast<std::uint64_t>(recorder.clock.to_ns(sample.raw_self));
+            totals.self = static_cast<std::uint64_t>(recorder.clock.to_ns(sample.self));
+            slot.timing.add(frame.timing, totals);
+        }
+        slot.hist.record(ns);
+        slot.sum += value;
     }
-    slot.hist.record(ns);
-    slot.sum += value;
+    if (token.depth) {
+        auto& parent = lane->stack[token.depth - 1].timing;
+        const auto outer = NestedTiming::difference(Clock::stop(), frame.timing.outer_start);
+        parent.add_child(sample, outer, frame.timing.descendants);
+    }
 }
 void point(const char* name, Kind kind, std::uint64_t value, std::uint64_t budget) noexcept {
     leave(enter(name, budget, kind), value);
@@ -273,7 +295,8 @@ bool managed() noexcept {
     return generation != 0;
 #endif
 }
-bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark) noexcept {
+bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark,
+          std::uint64_t outer_start) noexcept {
     if (control) return true;
     if (!managed()) return false;
     if (!running()) return true;
@@ -287,10 +310,13 @@ bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark) noexc
                 --local->depth;
             }
         }
-        auto t = enter(nullptr, 0, Kind::function, fn);
+        auto t = enter(nullptr, 0, Kind::function, fn, outer_start);
         if (t.epoch) {
             local->resolver = resolver;
-            if (t.depth < recorder.config.max_stack_depth) local->stack[t.depth].stack_mark = mark;
+            if (t.depth < recorder.config.max_stack_depth) {
+                auto& frame = local->stack[t.depth];
+                frame.stack_mark = mark;
+            }
         }
     } else if (local && local_generation == generation && local->epoch == epoch.load() &&
                local->depth) {

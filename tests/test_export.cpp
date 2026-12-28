@@ -36,10 +36,8 @@ int main() {
 
     std::string c = slurp(csv);
     CHECK(c.rfind("# mode=scope", 0) == 0);
-    CHECK(
-        c.find(
-            "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n") !=
-        std::string::npos);
+    CHECK(c.find("name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns,"
+                 "raw_total_ns,") != std::string::npos);
     CHECK(c.find("\"f(int, \"\"x\"\")\",1000,") != std::string::npos);  // CSV kaçışı
 
     std::string j = slurp(json);

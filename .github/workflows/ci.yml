@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -A x64 -DLAT_BUILD_TRACE=ON -DLAT_BUILD_INSTRUMENT=OFF -DLAT_BUILD_EXAMPLES=OFF
-      - run: cmake --build build --config Release --target test_cpu test_cpu_reservation test_scope test_trace test_trace_limits test_metrics test_timepoint test_timepoint_chrono
-      - run: ctest --test-dir build -C Release -R '^(cpu|cpu_reservation|scope|trace|trace_limits|metrics|timepoint|timepoint_chrono)$' --output-on-failure --output-junit "$env:RUNNER_TEMP/windows.xml"
+      - run: cmake --build build --config Release --target test_cpu test_cpu_reservation test_scope test_nested test_trace test_trace_limits test_metrics test_timepoint test_timepoint_chrono
+      - run: ctest --test-dir build -C Release -R '^(cpu|cpu_reservation|scope|nested|trace|trace_limits|metrics|timepoint|timepoint_chrono)$' --output-on-failure --output-junit "$env:RUNNER_TEMP/windows.xml"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         with:

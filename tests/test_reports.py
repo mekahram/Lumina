@@ -28,6 +28,17 @@ def fixture():
 
 
 class Reports(unittest.TestCase):
+    def test_nested_timing(self):
+        doc = fixture()
+        self.assertEqual(report.index(doc, corrected=True)[2], [25, 20, 5])
+        doc["corrected_durations_ns"] = [34, 13, 4]
+        self.assertEqual(report.index(doc)[2], [25, 20, 5])
+        self.assertEqual(report.index(doc, corrected=True)[2], [17, 13, 4])
+        self.assertEqual(sum(int(row.rsplit(" ", 1)[1]) for row in report.folded(doc).splitlines()), 34)
+        for durations in ([1], [51, 13, 4], [34, -1, 4]):
+            with self.assertRaises(ValueError):
+                report.index(dict(doc, corrected_durations_ns=durations))
+
     def test_regression(self):
         self.assertAlmostEqual(checks.stats([1, 2, 3])["stddev_ns"], 1)
         self.assertIsNone(checks.stats([1])["ci95_ns"])
@@ -142,7 +153,12 @@ class Reports(unittest.TestCase):
             root = diff["diff"]
             self.assertEqual((root["before"], root["after"]), (30, 40))
             self.assertEqual(len(root["children"][0]["children"]), 2)
-            for data in [fixture(), diff]:
+            timed = fixture()
+            timed["corrected_durations_ns"] = [34, 13, 4]
+            timed["threads"][0]["entries"][0].update(
+                raw=dict(total_ns=50, self_ns=25), total_ns=34, self_ns=17,
+                instrumentation_overhead_ns=16, overhead_ratio=0.32, child_calls=2, descendant_calls=2)
+            for data in [fixture(), timed, diff]:
                 page = report.render(data, "</script>")
                 self.assertEqual(page.count("</script>"), 2)
                 if shutil.which("node"):
@@ -152,10 +168,21 @@ class Reports(unittest.TestCase):
 const elements={}, window={devicePixelRatio:1};
 function element(){return {children:[], style:{},clientWidth:1100,value:"",
   append(c){this.children.push(c)},replaceChildren(){this.children=[]},
-  setAttribute(){},getContext(){return {scale(){},fillRect(){},fillText(){}}}}}
+  setAttribute(k,v){if(v==="Timing")elements.timing=this},getContext(){return {scale(){},fillRect(){},fillText(){}}}}}
 const document={createElement:element,getElementById:k=>elements[k]||(elements[k]=element())};
 document.getElementById("payload").textContent=""" + json.dumps(payload) + ";"
-                    subprocess.run(["node"], input=mock+script+"\nsearch.oninput();", text=True, check=True)
+                    test = """
+search.oninput();
+if(doc.corrected_durations_ns){
+  const slot = doc.threads[0].entries[0];
+  for (const [mode,total] of [["raw",50],["corrected",34]]) {
+    elements.timing.value=mode;
+    elements.timing.onchange();
+    if(slot.total_ns!==total) throw Error("Bad total in "+mode);
+  }
+}
+"""
+                    subprocess.run(["node"], input=mock+script+test, text=True, check=True)
 
 
 if __name__ == "__main__":

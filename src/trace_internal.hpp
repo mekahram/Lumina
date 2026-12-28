@@ -1,6 +1,7 @@
 // Shared layout for the bounded recorder and its offline writer.
 #pragma once
 #include <lat/trace.hpp>
+#include <lat/detail/nested.hpp>
 #include <lat/clock.hpp>
 #include <lat/histogram.hpp>
 #include <atomic>
@@ -17,15 +18,17 @@ struct Slot {
     Kind kind{};
     std::uint64_t budget = 0, violations = 0, sum = 0;
     std::uint64_t interval_min = UINT64_MAX, interval_max = 0;
-    Histogram<3> hist;
+    Histogram<3> hist, raw;
+    lat::detail::TimingTotals timing;
 };
 struct Event {
-    ticks_t start = 0, end = 0;
+    ticks_t start = 0, end = 0, corrected = 0;
     std::uint64_t value = 0;
     std::size_t slot = 0, depth = 0;
     int cpu = -1, end_cpu = -1;
 };
 struct Frame {
+    lat::detail::NestedTiming timing;
     Event event;
     Event* output = nullptr;
     std::uintptr_t stack_mark = 0;
@@ -45,7 +48,7 @@ struct Recorder {
     TickConverter clock{1.0};
     ticks_t origin = 0;
     std::size_t bytes = 0;
-    double overhead = 0;
+    ticks_t clock_cost = 0;
     std::unique_ptr<Lane[]> lanes;
     std::unique_ptr<Frame[]> frames;
     std::unique_ptr<Slot[]> slots;

@@ -30,7 +30,7 @@ namespace detail {
 constexpr int kMaxSlots = 256;
 
 struct ScopeThreadData {
-    std::array<std::unique_ptr<Histogram<>>, kMaxSlots> hist;
+    std::array<std::unique_ptr<ClassicSamples>, kMaxSlots> hist;
 };
 
 class ScopeRegistry {
@@ -92,11 +92,11 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         std::vector<ProfileEntry> out;
         for (std::size_t s = 0; s < names_.size(); ++s) {
-            auto merged = std::make_unique<Histogram<>>();
+            auto merged = std::make_unique<ClassicSamples>();
             if (retired_.hist[s]) merged->merge(*retired_.hist[s]);
             for (auto& t : threads_)
                 if (t->hist[s]) merged->merge(*t->hist[s]);
-            if (merged->count()) out.push_back({names_[s], std::move(merged)});
+            if (merged->corrected.count()) out.push_back(merged->entry(names_[s]));
         }
         return out;
     }
@@ -129,12 +129,17 @@ struct ScopeWorker {
     }
 };
 
-inline void record_scope(int slot, ticks_t ticks) {
+inline void record_scope(int slot, const NestedTiming& frame, DurationSample sample) {
     if (scope_retired || static_cast<unsigned>(slot) >= kMaxSlots) return;
     thread_local ScopeWorker worker;
     auto& h = worker.data->hist[static_cast<std::size_t>(slot)];
-    if (!h) h = std::make_unique<Histogram<>>();
-    h->record(ticks);
+    if (!h) h = std::make_unique<ClassicSamples>();
+    h->record(frame, sample);
+}
+
+inline const Overhead& scope_overhead() {
+    static const auto cost = measure_overhead();
+    return cost;
 }
 
 struct ScopeTiming {
@@ -144,7 +149,7 @@ struct ScopeTiming {
 
 // Use the same calibration for console reports and saved profiles.
 inline const ScopeTiming& scope_timing() {
-    static const ScopeTiming t{calibrate(), measure_overhead()};
+    static const ScopeTiming t{calibrate(), scope_overhead()};
     return t;
 }
 
@@ -155,23 +160,50 @@ inline const ScopeTiming& scope_timing() {
     return detail::ScopeRegistry::get().storage();
 }
 
-/// Record one manual scope on destruction. Use LAT_SCOPE to allocate the slot.
+/// Create and destroy each timer on the same thread. Use LAT_SCOPE for nested lifetimes.
 class ScopeTimer {
 public:
-    explicit ScopeTimer(int slot) noexcept : slot_(slot) {
+    explicit ScopeTimer(int slot, ticks_t outer = Clock::start()) noexcept
+        : slot_(slot), parent_(current_) {
+        timing_.outer_start = outer;
         prepare_measurement_thread();
+        cost_ = detail::scope_overhead().min;
+        current_ = this;
         t0_ = Clock::start();
     }
     ~ScopeTimer() {
-        const ticks_t t1 = Clock::stop();
-        detail::record_scope(slot_, t1 >= t0_ ? t1 - t0_ : 0);
+        const auto raw = detail::NestedTiming::difference(Clock::stop(), t0_);
+        if (current_ != this) {
+            // Explicitly owned timers may overlap without nesting. Unlink a
+            // prematurely closed timer so the next exit cannot use it.
+            auto* child = current_;
+            while (child && child->parent_ != this)
+                child = child->parent_;
+            if (child) child->parent_ = parent_;
+            parent_ = nullptr;
+        } else {
+            current_ = parent_;
+        }
+        const auto sample = timing_.finish(raw, cost_);
+        // Keep the caller-supplied clock correction available at export. Nested
+        // bookkeeping has already been removed separately for each sample.
+        auto adjusted = sample;
+        adjusted.corrected = timing_.finish(raw, 0).corrected;
+        detail::record_scope(slot_, timing_, adjusted);
+        if (parent_) {
+            const auto outer = detail::NestedTiming::difference(Clock::stop(), timing_.outer_start);
+            parent_->timing_.add_child(sample, outer, timing_.descendants);
+        }
     }
     ScopeTimer(const ScopeTimer&) = delete;
     ScopeTimer& operator=(const ScopeTimer&) = delete;
 
 private:
     int slot_;
-    ticks_t t0_;
+    ticks_t t0_, cost_;
+    detail::NestedTiming timing_;
+    ScopeTimer* parent_;
+    inline static thread_local ScopeTimer* current_ = nullptr;
 };
 
 /// Merge manual scopes after joining workers. LAT_OUTPUT enables file export.
@@ -220,8 +252,10 @@ inline void profile_reset() {
 #else
 // The static slot caches the first label at each call site. Use a literal.
 #define LAT_SCOPE(name)                                                                            \
+    const auto LAT_CONCAT(lat_outer_, __LINE__) = ::lat::Clock::start();                           \
     static const int LAT_CONCAT(lat_slot_, __LINE__) =                                             \
         ::lat::detail::ScopeRegistry::get().slot_for(name);                                        \
-    ::lat::ScopeTimer LAT_CONCAT(lat_timer_, __LINE__)(LAT_CONCAT(lat_slot_, __LINE__))
+    ::lat::ScopeTimer LAT_CONCAT(lat_timer_, __LINE__)(LAT_CONCAT(lat_slot_, __LINE__),            \
+                                                       LAT_CONCAT(lat_outer_, __LINE__))
 #define LAT_FUNCTION() LAT_SCOPE(__func__)
 #endif

@@ -412,6 +412,10 @@ tr:hover td { background: rgba(91, 155, 255, 0.06); }
     <div class="meta-pills" id="metaPills"></div>
   </header>
 
+  <div id="timingTools" hidden>
+    <label>Timing <select id="timingMode"><option value="corrected">Corrected</option><option value="raw">Raw</option></select></label>
+    <span class="panel-desc">Corrected times estimate work after removing recording costs. Series without raw data stay unchanged.</span>
+  </div>
   <section class="cards" id="summaryCards"></section>
 
   <nav class="tabs" id="tabs">
@@ -611,6 +615,7 @@ function bucketPercentile(buckets, targetP) {
 
 function renderHeader() {
   const pills = document.getElementById("metaPills");
+  pills.replaceChildren();
   DATA.datasets.forEach((ds) => {
     const m = ds.meta || {};
     const p = document.createElement("span");
@@ -629,6 +634,7 @@ function renderHeader() {
   });
 
   const cards = document.getElementById("summaryCards");
+  cards.replaceChildren();
   const totalCalls = SERIES.reduce((a, s) => a + (s.entry.calls || 0), 0);
   const fastest = SERIES.reduce((best, s) => !best || s.entry.percentiles_ns["50"] < best.entry.percentiles_ns["50"] ? s : best, null);
   const worstTail = SERIES.reduce((best, s) => !best || s.entry.percentiles_ns["99.9"] > best.entry.percentiles_ns["99.9"] ? s : best, null);
@@ -1189,7 +1195,7 @@ function renderDiff() {
 }
 
 // SOURCE_VIEW
-const openSource = typeof sourceView === "function"
+let openSource = typeof sourceView === "function"
   ? sourceView(document.getElementById("sourceHost"), DATA.datasets, fmtNs) : null;
 let sortKey = "total_ns", sortAsc = false;
 function renderTable() {
@@ -1199,6 +1205,10 @@ function renderTable() {
     ["label", "Name"], ["calls", "Calls"], ["total_ns", "Total"], ["min_ns", "min"],
     ["mean_ns", "mean"], ["p50", "p50"], ["p90", "p90"], ["p99", "p99"], ["p999", "p99.9"], ["p9999", "p99.99"], ["max_ns", "max"]
   ];
+  if (SERIES.some(s => s.entry.raw)) {
+    cols.push(["self_ns","Self"],["child_calls","Child calls"],["descendant_calls","Descendant calls"],
+              ["instrumentation_overhead_ns","Overhead"],["overhead_ratio","Share"]);
+  }
   const valOf = (s, k) => {
     const e = s.entry;
     if (k === "label") return s.label;
@@ -1248,7 +1258,11 @@ function renderTable() {
           link.onclick = () => openSource(s.entry);
           td.appendChild(link);
         } else td.appendChild(document.createTextNode(v));
-      } else if (k === "calls") {
+      } else if (v == null) {
+        td.textContent = "—";
+      } else if (k === "overhead_ratio") {
+        td.textContent = (100 * v).toFixed(1) + "%";
+      } else if (["calls", "child_calls", "descendant_calls"].includes(k)) {
         td.textContent = fmtInt(v);
       } else {
         td.textContent = fmtNs(v);
@@ -1338,6 +1352,27 @@ function renderAllCharts() {
   renderDiff();
 }
 
+function setupTiming() {
+  const pairs = SERIES.filter(s => s.entry.raw).map(s => [s.entry, {...s.entry}]);
+  if (!pairs.length) return;
+  document.getElementById("timingTools").hidden = false;
+  const mode = document.getElementById("timingMode");
+  mode.onchange = () => {
+    for (const [entry, original] of pairs) {
+      Object.assign(entry, mode.value === "raw" ? original.raw : original);
+    }
+    if (openSource) {
+      const host = document.getElementById("sourceHost");
+      host.replaceChildren();
+      openSource = sourceView(host, DATA.datasets, fmtNs);
+    }
+    renderHeader();
+    renderAllCharts();
+    renderTable();
+  };
+}
+
+setupTiming();
 renderHeader();
 renderLegend();
 setupIterations();

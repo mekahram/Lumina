@@ -151,7 +151,23 @@ python3 tools/plot_profile.py session.lat --kind folded --thread MarketData -o m
 python3 tools/plot_profile.py market.folded -o market.html
 ```
 
-**Otomatik ölçüm** derleyicinin kanca eklediği fonksiyonları, çağrı sırasını, giriş ve çıkış CPU'sunu, süreleri ve histogramları kapsar. Her fonksiyona `LAT_SCOPE` eklemek gerekmez. İç içe çağrılarda üst çağrının kapsayıcı süresi alt çağrıları içerir. Örneğin 100 µs süren bir fonksiyon 60 µs süren tek alt fonksiyon çağırıyorsa kendi süresi 40 µs olur. Flame graph bu süreleri birer kez toplar. [Hesaplama ayrıntıları](docs/architecture.md#iç-içe-çağrılar).
+**Otomatik ölçüm** derleyicinin kanca eklediği fonksiyonları, çağrı sırasını, giriş ve çıkış CPU'sunu, süreleri ve histogramları kapsar. Her fonksiyona `LAT_SCOPE` eklemek gerekmez.
+
+### İç içe ölçümlerde kayıt maliyeti
+
+`A` fonksiyonu `B` fonksiyonunu 10 kez çağırdığında Lumina her çağrının kayıt maliyetini ayrı hesaplar. Örneğin A'nın ham süresi 1.910 ns, her B'nin kayıt işlemleriyle birlikte süresi 140 ns ve düzeltilmiş süresi 100 ns olsun. A'nın kendi saat okuma maliyeti 10 ns ise sonuç şöyle olur.
+
+| A için metrik | Hesap | Sonuç |
+|---|---|---:|
+| Kendi süresi (Self) | 1.910 − 10 × 140 − 10 | 500 ns |
+| Düzeltilmiş kapsayıcı süre (Corrected) | 500 + 10 × 100 | 1.500 ns |
+| Tahmini ölçüm maliyeti | 1.910 − 1.500 | 410 ns |
+
+B de C'yi çağırırsa C'nin düzeltmesi B üzerinden A'ya taşınır. A'nın doğrudan çağrı sayısı 10, her B bir C çağırmışsa tüm alt çağrı sayısı 20 olur. Her örnekteki değişken maliyet histogramdan önce düşülür. Böylece p50, p99 ve p99.9 o örneklerin dağılımını yansıtır.
+
+Klasik Mod A, Mod B ve oturum raporlarında **Timing** menüsünden **Corrected** ve **Raw** arasında geçiş yapabilirsin. Varsayılan görünüm düzeltilmiş süreleri kullanır. Zaman çizelgesi ve Perfetto ham zamanları korur. Süre bütçeleri düzeltilmiş süreyi kullanır. Eski sürümlerle karşılaştırma yaparken aynı ölçüm yöntemini kullandığından emin ol.
+
+Bu düzeltme bir tahmindir. Ek saat okumaları ve ikinci histogram kayıt maliyetini ve bellek kullanımını artırır. Özellikle çok kısa fonksiyonları hedef donanımda doğrula. [Hesaplama ve çıktı alanları](docs/architecture.md#iç-içe-çağrılar).
 
 **Uygulamanın sağladığı bilgiler** aşağıdaki API'lerle eklenir.
 

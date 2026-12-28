@@ -56,8 +56,8 @@ struct Token {
     std::size_t depth;
 };
 std::uint64_t capture_epoch() noexcept;
-Token enter(const char* name, std::uint64_t budget_ns, Kind kind,
-            const void* fn = nullptr) noexcept;
+Token enter(const char* name, std::uint64_t budget_ns, Kind kind, const void* fn = nullptr,
+            std::uint64_t outer_start = 0) noexcept;
 void leave(Token token, std::uint64_t value = 0) noexcept;
 void point(const char* name, Kind kind, std::uint64_t value, std::uint64_t budget_ns = 0) noexcept;
 
@@ -73,7 +73,8 @@ struct MetricSpan {
 
 // Mode B supplies its own symbol resolver. Only the export path invokes it.
 using Resolver = std::string (*)(void*);
-bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark = 0) noexcept;
+bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark = 0,
+          std::uint64_t outer_start = 0) noexcept;
 bool managed() noexcept;
 }  // namespace detail
 

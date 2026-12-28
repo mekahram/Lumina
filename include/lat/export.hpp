@@ -106,11 +106,17 @@ inline bool write_profile_csv(const std::vector<ProfileEntry>& entries, const Ti
     std::ofstream f(path);
     if (!f) return false;
     f.imbue(std::locale::classic());
+    const bool nested =
+        std::any_of(entries.begin(), entries.end(), [](const auto& e) { return bool(e.raw); });
     f << "# mode=" << meta.mode << " clock=" << meta.clock << " ghz=" << std::fixed
       << std::setprecision(4) << meta.ghz << " overhead_ns=" << std::setprecision(2)
       << meta.overhead_ns << " hook_tax_ns=" << meta.hook_tax_ns << " rejected=" << meta.rejected
       << " dropped=" << meta.dropped << " dropped_stacks=" << meta.dropped_stacks << '\n'
-      << "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns\n";
+      << "name,calls,total_ns,mean_ns,min_ns,p50_ns,p90_ns,p99_ns,p999_ns,p9999_ns,max_ns";
+    if (nested)
+        f << ",raw_total_ns,raw_p50_ns,raw_p99_ns,raw_p999_ns,raw_self_ns,self_ns,child_calls,"
+             "descendant_calls,instrumentation_overhead_ns,overhead_ratio";
+    f << '\n';
     for (const auto& e : entries) {
         const auto& h = *e.hist;
         const double total = detail::fixed_total_ns(h, conv, ov);
@@ -119,7 +125,19 @@ inline bool write_profile_csv(const std::vector<ProfileEntry>& entries, const Ti
           << detail::fixed_ns(h.min(), conv, ov);
         for (double p : detail::kExportPercentiles)
             f << ',' << detail::fixed_ns(h.percentile(p), conv, ov);
-        f << ',' << detail::fixed_ns(h.max(), conv, ov) << '\n';
+        f << ',' << detail::fixed_ns(h.max(), conv, ov);
+        if (e.raw) {
+            const auto raw = conv.to_ns(e.raw->total());
+            const auto cost = std::max(0., raw - total);
+            f << ',' << raw << ',' << conv.to_ns(e.raw->percentile(50)) << ','
+              << conv.to_ns(e.raw->percentile(99)) << ',' << conv.to_ns(e.raw->percentile(99.9))
+              << ',' << conv.to_ns(e.timing.raw_self) << ',' << conv.to_ns(e.timing.self) << ','
+              << e.timing.children << ',' << e.timing.descendants << ',' << cost << ','
+              << std::setprecision(6) << (raw ? cost / raw : 0.);
+        } else if (nested) {
+            f << ",,,,,,,,,,";
+        }
+        f << '\n';
     }
     f.close();
     return !f.fail();
@@ -143,23 +161,38 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
         if (!first) f << ',';
         first = false;
         f << "\n    {\n      \"name\": \"" << detail::json_escape(e.name)
-          << "\",\n      \"calls\": " << h.count()
-          << ",\n      \"total_ns\": " << std::setprecision(1) << total
-          << ",\n      \"mean_ns\": " << std::setprecision(2)
-          << (h.count() ? total / h.count() : 0.0)
-          << ",\n      \"min_ns\": " << detail::fixed_ns(h.min(), conv, ov)
-          << ",\n      \"max_ns\": " << detail::fixed_ns(h.max(), conv, ov)
-          << ",\n      \"percentiles_ns\": {";
-        bool pfirst = true;
-        for (double p : detail::kExportPercentiles) {
-            if (!pfirst) f << ", ";
-            pfirst = false;
-            f << '"' << std::defaultfloat << std::setprecision(6) << p << "\": " << std::fixed
-              << std::setprecision(2) << detail::fixed_ns(h.percentile(p), conv, ov);
+          << "\",\n      \"calls\": " << h.count() << ",\n      ";
+        const auto write_stats = [&](const auto& h, double total, ticks_t cost) {
+            f << "\"total_ns\": " << std::setprecision(1) << total
+              << ",\n      \"mean_ns\": " << std::setprecision(2)
+              << (h.count() ? total / h.count() : 0.0)
+              << ",\n      \"min_ns\": " << detail::fixed_ns(h.min(), conv, cost)
+              << ",\n      \"max_ns\": " << detail::fixed_ns(h.max(), conv, cost)
+              << ",\n      \"percentiles_ns\": {";
+            bool pfirst = true;
+            for (double p : detail::kExportPercentiles) {
+                if (!pfirst) f << ", ";
+                pfirst = false;
+                f << '"' << std::defaultfloat << std::setprecision(6) << p << "\": " << std::fixed
+                  << std::setprecision(2) << detail::fixed_ns(h.percentile(p), conv, cost);
+            }
+            f << "},\n      \"buckets\": [";
+            detail::write_buckets(f, h, conv, cost);
+            f << ']';
+        };
+        write_stats(h, total, ov);
+        if (e.raw) {
+            const auto raw = conv.to_ns(e.raw->total());
+            const auto cost = std::max(0., raw - total);
+            f << ",\n      \"child_calls\": " << e.timing.children
+              << ",\n      \"descendant_calls\": " << e.timing.descendants
+              << ",\n      \"self_ns\": " << conv.to_ns(e.timing.self)
+              << ",\n      \"instrumentation_overhead_ns\": " << cost
+              << ",\n      \"overhead_ratio\": " << std::setprecision(6) << (raw ? cost / raw : 0.)
+              << ",\n      \"raw\": {\"self_ns\": " << conv.to_ns(e.timing.raw_self) << ", ";
+            write_stats(*e.raw, raw, 0);
+            f << '}';
         }
-        f << "},\n      \"buckets\": [";
-        detail::write_buckets(f, h, conv, ov);
-        f << ']';
         if (!e.samples.empty()) {
             f << ",\n      \"samples_ns\": [";
             const char* separator = "";

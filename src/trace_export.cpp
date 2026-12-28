@@ -24,9 +24,9 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
     std::ostringstream meta;
     meta.imbue(std::locale::classic());
     meta << "{\"mode\":\"trace\",\"version\":1,\"clock\":" << quote(Clock::name)
-         << ",\"resolution_ns\":" << r.clock.to_ns(1.0) << ",\"overhead_ns\":" << r.overhead
-         << ",\"storage_bytes\":" << r.bytes << ",\"rejected\":" << r.rejected.load()
-         << ",\"threads\":[";
+         << ",\"resolution_ns\":" << r.clock.to_ns(1.0)
+         << ",\"overhead_ns\":" << r.clock.to_ns(r.clock_cost) << ",\"storage_bytes\":" << r.bytes
+         << ",\"rejected\":" << r.rejected.load() << ",\"threads\":[";
     const char* kinds[] = {"scope",   "function", "period", "allocation",
                            "release", "lock",     "sample", "counter"};
     std::vector<bool> visible(threads * r.config.max_functions);
@@ -57,12 +57,42 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
                  << ",\"total_ns\":" << h.total() << ",\"min_ns\":" << h.min()
                  << ",\"p50_ns\":" << h.percentile(50) << ",\"p99_ns\":" << h.percentile(99)
                  << ",\"max_ns\":" << h.max();
+            meta << ",\"p999_ns\":" << h.percentile(99.9);
+            if (s.raw.count()) {
+                const auto& raw = s.raw;
+                const auto cost = raw.total() - h.total();
+                meta << ",\"child_calls\":" << s.timing.children
+                     << ",\"descendant_calls\":" << s.timing.descendants
+                     << ",\"instrumentation_overhead_ns\":" << cost
+                     << ",\"overhead_ratio\":" << (raw.total() ? double(cost) / raw.total() : 0.)
+                     << ",\"self_ns\":" << s.timing.self << ",\"raw\":{\"total_ns\":" << raw.total()
+                     << ",\"self_ns\":" << s.timing.raw_self << ",\"min_ns\":" << raw.min()
+                     << ",\"p50_ns\":" << raw.percentile(50) << ",\"p99_ns\":" << raw.percentile(99)
+                     << ",\"p999_ns\":" << raw.percentile(99.9) << ",\"max_ns\":" << raw.max()
+                     << '}';
+            }
             if (s.kind == Kind::period)
                 meta << ",\"interval_min_ns\":" << s.interval_min
                      << ",\"interval_max_ns\":" << s.interval_max;
             meta << '}';
         }
         meta << "]}";
+    }
+    // Keep LAT1 records and timeline coordinates unchanged. The side array
+    // uses the exact same order and visibility rules as the raw events.
+    const auto retained = [&](std::size_t i, const Event& e) {
+        return e.end && visible[i * r.config.max_functions + e.slot];
+    };
+    meta << "],\"corrected_durations_ns\":[";
+    const char* separator = "";
+    for (std::size_t i = 0; i < threads; ++i) {
+        const auto& lane = r.lanes[i];
+        for (std::size_t j = 0; j < lane.used; ++j) {
+            const auto& event = lane.events[j];
+            if (!retained(i, event)) continue;
+            meta << separator << ns(r, event.corrected);
+            separator = ",";
+        }
     }
     meta << ']';
     std::ofstream out(path, std::ios::binary);
@@ -87,7 +117,7 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
             const auto& e = lane.events[j];
             while (!ancestors.empty() && ancestors.back() >= e.depth)
                 ancestors.pop_back();
-            if (!e.end || !visible[i * r.config.max_functions + e.slot]) continue;
+            if (!retained(i, e)) continue;
             const auto depth = ancestors.size();
             ancestors.push_back(e.depth);
             auto start = ns(recorder, e.start > r.origin ? e.start - r.origin : 0);

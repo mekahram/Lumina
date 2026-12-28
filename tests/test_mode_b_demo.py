@@ -14,6 +14,25 @@ class ModeB(unittest.TestCase):
         binary = trace_report.read(directory / (name + ".lat"))
         self.assertEqual(doc, json.loads(json.dumps(binary)))
         self.assertEqual(doc["rejected"], 0)
+        self.assertEqual(len(doc["events"]), len(doc["corrected_durations_ns"]))
+        slots, parents, _ = trace_report.index(doc, corrected=True)
+        totals = {key: [0, 0] for key in slots}
+        for event, duration in zip(doc["events"], doc["corrected_durations_ns"]):
+            pair = totals[tuple(event[:2])]
+            pair[0] += event[3]
+            pair[1] += duration
+        for key, entry in slots.items():
+            if entry["kind"] in ("period", "counter"):
+                self.assertNotIn("raw", entry)
+                continue
+            raw, corrected = totals[key]
+            self.assertEqual([raw, corrected], [entry["raw"]["total_ns"], entry["total_ns"]])
+            self.assertLessEqual(entry["self_ns"], corrected)
+            self.assertLessEqual(entry["child_calls"], entry["descendant_calls"])
+            self.assertEqual(entry["instrumentation_overhead_ns"], raw - corrected)
+            self.assertAlmostEqual(entry["overhead_ratio"], (raw - corrected) / raw if raw else 0, places=5)
+            for metric in ("min_ns", "p50_ns", "p99_ns", "p999_ns", "max_ns"):
+                self.assertLessEqual(entry[metric], entry["raw"][metric])
         self.assertEqual([t["name"] for t in doc["threads"]], ["Primary", "Secondary"])
         for thread in doc["threads"]:
             for key in ("dropped", "overflow", "incomplete"):
@@ -29,7 +48,6 @@ class ModeB(unittest.TestCase):
             if name == "candidate" and thread["name"] == "Primary":
                 self.assertGreaterEqual(scopes[0]["violations"], 8)
         # Check real stack nesting independently of elapsed time and compiler-specific signatures.
-        slots, parents, _ = trace_report.index(doc)
         paths = []
         for i, event in enumerate(doc["events"]):
             if slots[tuple(event[:2])]["name"].startswith("feed::flush_journal("):

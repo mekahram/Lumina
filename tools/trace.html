@@ -119,6 +119,8 @@ function session(){
   const thread=select("Thread",[["","All threads"],...doc.threads.map(t=>[t.id,t.label])]);
   const cpu=select("Entry CPU",[["","All CPUs"],...Array.from(cpuSet).sort((a,b)=>a-b).map(c=>[c,c<0?"CPU unavailable":"CPU "+c])]);
   const direction=select("Stack direction",[["down","Flame graph"],["up","Reverse call tree"]]);
+  const timing=doc.corrected_durations_ns ? select("Timing",[["corrected","Corrected"],["raw","Raw"]]) : null;
+  const originals=all.map(e=>({...e}));
   let focus=null;
   const threadOK=e=>thread.value===""||String(e.tid)===thread.value;
   const cpuOK=e=>cpu.value===""||String(e.cpu)===cpu.value;
@@ -195,6 +197,14 @@ function session(){
   }
   function render(){
     body.replaceChildren();
+    const corrected=timing && timing.value!=="raw";
+    if(timing){
+      all.forEach((e,i)=>Object.assign(e,corrected ? originals[i] : e.raw||{}));
+      events.forEach((e,i)=>{
+        e.elapsed=corrected ? doc.corrected_durations_ns[i] : e.dur;
+        e.own=corrected ? doc.corrected_own[i] : doc.own[i];
+      });
+    }else events.forEach(e=>e.elapsed=e.dur);
     const active=events.filter(e=>threadOK(e)&&cpuOK(e)),filtered=active.filter(e=>matches(e.slot.name));
     const entries=all.filter(e=>threadOK(e)&&matches(e.name)).sort((a,b)=>b.total_ns-a.total_ns);
     const grid=el(body,"div",undefined,"grid");
@@ -207,6 +217,7 @@ function session(){
     const near=entries.filter(e=>e.p50_ns<=2*Math.max(doc.resolution_ns,doc.overhead_ns)).length;
     const few=entries.filter(e=>e.calls<10000).length;
     if(few||near)el(body,"p","Quality · "+few+" series below 10,000 calls for p99.99 · "+near+" medians close to clock precision or cost.");
+    if(timing)el(body,"p","Corrected times estimate work after removing nested recording costs. Timeline positions and overlap always use raw timestamps. Budgets use corrected times.");
     timeline(active);
     const openSource = doc.sources && typeof sourceView === "function"
       ? sourceView(body, [{entries:all.filter(threadOK),sources:doc.sources,line_samples:doc.line_samples}], ns, focus?.slot)
@@ -215,14 +226,14 @@ function session(){
     const sourceLink = (e,label) => openSource && e.source_ref
       ? td => button(td,label,()=>openSource(e)) : label;
     const worst=section("10 longest captured calls","Expand a call to see the nested work. Child times are already included in their parent.");
-    for(const e of filtered.filter(e=>["scope","function","lock","allocation"].includes(e.slot.kind)).sort((a,b)=>b.dur-a.dur).slice(0,10)){
+    for(const e of filtered.filter(e=>["scope","function","lock","allocation"].includes(e.slot.kind)).sort((a,b)=>b.elapsed-a.elapsed).slice(0,10)){
       const d=el(worst,"details");
-      el(d,"summary",ns(e.dur)+"   ·   "+e.slot.name+"   /   "+where(e)+"   /   "+ns(e.start));
+      el(d,"summary",ns(e.elapsed)+"   ·   "+e.slot.name+"   /   "+where(e)+"   /   "+ns(e.start));
       d.ontoggle=()=>{
         if(!d.open||d.children.length>1)return;
         const rows=[];
         function visit(n,level){
-          rows.push([sourceLink(n.slot,"↳ ".repeat(level)+n.slot.name),ns(n.dur),ns(n.own),ns(n.start-e.start)]);
+          rows.push([sourceLink(n.slot,"↳ ".repeat(level)+n.slot.name),ns(n.elapsed),ns(n.own),ns(n.start-e.start)]);
           for(const x of n.children)visit(x,level+1);
         }
         visit(e,0);table(d,["Call","Inclusive","Self","Offset"],rows);
@@ -244,7 +255,7 @@ function session(){
         if(!node.children.has(name))node.children.set(name,{name,total:0,children:new Map()});
         node=node.children.get(name);node.total+=e.own;
       }
-      if(e.parent)add(edges,[e.parent.slot.name,e.slot.name],e.dur);
+      if(e.parent)add(edges,[e.parent.slot.name,e.slot.name],e.elapsed);
       add(hot,[e.slot.name,threads.get(e.tid).label,cpuLabel(e.cpu)],e.own);
     }
     function tree(n){n.children=Array.from(n.children.values()).sort((a,b)=>b.total-a.total);n.children.forEach(tree)}
@@ -258,8 +269,12 @@ function session(){
     const timed=entries.filter(e=>e.kind!=="period"&&e.kind!=="counter");
     const counters=entries.filter(e=>e.kind==="counter");
     if(counters.length)table(section("Hardware counters","Raw counts over recorded windows."),["Counter","Thread","Windows","Count"],counters.map(e=>[e.name,e.thread,count(e.calls),count(e.value)]));
-    table(totals,["Function","Thread","Kind","Calls","Total","p50","p99","Max","Budget","Late"],timed.map(e=>
-      [sourceLink(e,e.name),e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
+    table(totals,["Function","Thread","Kind","Calls","Total","p50","p99","p99.9","Max","Budget","Late"],timed.map(e=>
+      [sourceLink(e,e.name),e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),e.p999_ns==null?"—":ns(e.p999_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
+    if(timing)table(section("Instrumentation overhead","Totals across completed calls, including hidden callees. Self time excludes direct children."),
+      ["Function","Thread","Raw","Corrected","Self","Child calls","Descendant calls","Overhead","Share"],
+      timed.filter(e=>e.raw).map(e=>[e.name,e.thread,ns(e.raw.total_ns),ns(e.raw.total_ns-e.instrumentation_overhead_ns),
+        ns(e.self_ns),count(e.child_calls),count(e.descendant_calls),ns(e.instrumentation_overhead_ns),(100*e.overhead_ratio).toFixed(1)+"%"]));
     const periods=entries.filter(e=>e.kind==="period");
     if(periods.length)table(section("Periodic jitter","Late counts intervals longer than the target. Jitter is the absolute deviation."),
       ["Loop","Thread","Target","Min","Mean","Max","Mean jitter","p99 jitter","Max jitter","Late"],
@@ -274,6 +289,7 @@ function session(){
       get("source")?.scrollIntoView();
     });
   thread.onchange=cpu.onchange=()=>{focus=null;render()};
+  if(timing)timing.onchange=render;
   direction.onchange=search.oninput=render;
   render();
   if(typeof location!=="undefined" && location.hash==="#source")get("source")?.scrollIntoView();

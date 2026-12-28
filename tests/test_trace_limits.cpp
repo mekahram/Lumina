@@ -112,6 +112,20 @@ int main() {
     CHECK(fresh.find("\"dropped\":0,") != std::string::npos);
     CHECK(fresh.find("\"name\":\"fresh\"") != std::string::npos);
     CHECK(fresh.find("\"name\":\"work\"") == std::string::npos);
+    // Event loss does not truncate the aggregate or the active call stack.
+    CHECK(recorder::start());
+    for (int i = 0; i < 2; ++i) {
+        LAT_TRACE_SCOPE("parent");
+        for (int j = 0; j < 10; ++j) {
+            LAT_TRACE_SCOPE("child");
+        }
+    }
+    recorder::stop();
+    CHECK(recorder::save("trace-limits.json"));
+    const auto nested = read_capture();
+    CHECK(nested.find("\"dropped\":6,") != std::string::npos);
+    CHECK(nested.find("\"child_calls\":20,\"descendant_calls\":20,") != std::string::npos);
+    CHECK(nested.find("\"corrected_durations_ns\":[") != std::string::npos);
     std::remove("trace-limits.json");
     return 0;
 }

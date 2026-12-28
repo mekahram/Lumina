@@ -41,7 +41,7 @@ int main() {
     c.memory_limit = 100;
     CHECK(!lat::initialize(c));
     CHECK(lat::last_error() == lat::ErrorCode::MemoryLimitExceeded);
-    c.memory_limit = 100000;
+    c.memory_limit = 160000;  // Two histograms per slot (raw and corrected).
     CHECK(lat::initialize(c));
     CHECK(lat::profiler::storage_bytes() <= c.memory_limit);
     CHECK(lat::set_thread_name("Main"));
@@ -60,6 +60,10 @@ int main() {
     forbid_allocations = true;
     {
         LAT_SCOPE_BUDGET("parent", 1ns);
+        // Keep useful time in the parent even on low-resolution clocks.
+        auto start = lat::Clock::start();
+        while (lat::Clock::stop() - start < 1024) {
+        }
         LAT_SCOPE("child");
         LAT_SCOPE("overflow");
         auto t = lat::Clock::start();

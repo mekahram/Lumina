@@ -204,6 +204,32 @@ for (const checked of [false, true]) {
     subprocess.run([node, "-"], input=script, text=True, check=True)
 
 
+def test_timing_mode(html):
+    if not shutil.which("node"):
+        return
+    code = html[html.index("function setupTiming()"):html.index("setupTiming();")]
+    script = """
+const nodes={timingTools:{hidden:true}, timingMode:{}};
+const document={getElementById:id=>nodes[id]};
+const SERIES=[{entry:{total_ns:6,raw:{total_ns:10},self_ns:2,child_calls:1}}, {entry:{total_ns:9}}];
+const openSource=null;
+let renders=0;
+function renderHeader(){}
+function renderAllCharts(){renders++}
+function renderTable(){}
+""" + code + """
+setupTiming();
+if(nodes.timingTools.hidden) throw Error("Timing control hidden");
+for(const [mode,total] of [["raw",10],["corrected",6]]){
+    nodes.timingMode.value=mode;
+    nodes.timingMode.onchange();
+    if(SERIES[0].entry.total_ns!==total || SERIES[1].entry.total_ns!==9) throw Error(mode);
+}
+if(renders!==2) throw Error("Missing redraw");
+"""
+    subprocess.run(["node", "-"], input=script, text=True, check=True)
+
+
 def test_zero_diff_html(html):
     if not shutil.which("node"):
         return
@@ -283,6 +309,7 @@ def main():
         html = out_html.read_text(encoding="utf-8")
         test_percentile_svg(html)
         test_zero_diff_html(html)
+        test_timing_mode(html)
         assert '<html lang="en">' in html and "Latency by percentile" in html
         assert 'id="search"' in html and "Top 6 by total time" in html
         assert "<!DOCTYPE html>" in html

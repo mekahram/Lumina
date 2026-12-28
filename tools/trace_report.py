@@ -29,16 +29,24 @@ def read(path):
         return doc
 
 
-def index(doc):
+def index(doc, *, corrected=False):
     """Return entries, nearest visible parents and exclusive time, in entry order."""
     if doc.get("mode") != "trace" or doc.get("version") != 1:
         raise ValueError("Expected a version 1 trace")
     slots = {(t["id"], e["id"]): e for t in doc["threads"] for e in t["entries"]}
     stacks = collections.defaultdict(list)
+    durations = doc.get("corrected_durations_ns")
+    if durations is not None and len(durations) != len(doc["events"]):
+        raise ValueError("Mismatched corrected duration count")
     parents, own = [], []
     for i, (tid, slot, start, duration, depth, cpu, end_cpu, value) in enumerate(doc["events"]):
         if (tid, slot) not in slots or min(start, duration, depth) < 0:
             raise ValueError("Invalid trace event")
+        if durations is not None:
+            if not 0 <= durations[i] <= duration:
+                raise ValueError("Invalid corrected duration")
+            if corrected:
+                duration = durations[i]
         stack = stacks[tid]
         while stack and stack[-1][0] >= depth:
             stack.pop()
@@ -56,7 +64,7 @@ def thread_name(t):
 
 
 def folded(doc, thread=None, reverse=False):
-    slots, parents, own = index(doc)
+    slots, parents, own = index(doc, corrected=True)
     rows = collections.Counter()
     names = {t["id"]: thread_name(t) for t in doc["threads"]}
     for i, (tid, *_) in enumerate(doc["events"]):
@@ -119,6 +127,8 @@ def render(doc, title="", live=False):
         title = title or "Session explorer"
         _, parents, own = index(doc)
         doc = dict(doc, parents=parents, own=own)
+        if "corrected_durations_ns" in doc:
+            doc["corrected_own"] = index(doc, corrected=True)[2]
     template = Path(__file__).with_name("trace.html").read_text(encoding="utf-8")
     if doc.get("sources"):
         template = template.replace("// SOURCE_VIEW", Path(__file__).with_name("source_view.js").read_text(encoding="utf-8"))

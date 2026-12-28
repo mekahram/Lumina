@@ -42,13 +42,13 @@ struct Frame {
     void* fn;
     std::uintptr_t stack_mark;
     lat::ticks_t t0;
-    lat::ticks_t child_ticks;  // Inclusive child duration.
-    std::uint64_t path_hash;   // Hash of the path from the root.
+    lat::detail::NestedTiming timing;
+    std::uint64_t path_hash;  // Hash of the path from the root.
 };
 
 struct FnSlot {
     void* fn = nullptr;
-    std::unique_ptr<lat::Histogram<>> hist;
+    std::unique_ptr<lat::detail::ClassicSamples> hist;
 };
 
 struct StackSlot {
@@ -67,6 +67,7 @@ struct ThreadState {
     StackSlot stacks[kStackTableSize];
     std::uint64_t dropped = 0;
     std::uint64_t dropped_stacks = 0;
+    lat::ticks_t clock_cost = 0;
 };
 
 struct Global {
@@ -104,6 +105,11 @@ struct RetireWorker {
     }
 };
 
+LAT_NO_INSTR lat::ticks_t clock_cost() {
+    static const auto cost = lat::measure_overhead().min;
+    return cost;
+}
+
 LAT_NO_INSTR ThreadState* state() {
     if (t_state || t_rejected) return t_state;
     lat::prepare_measurement_thread();
@@ -128,6 +134,7 @@ LAT_NO_INSTR ThreadState* state() {
         t_state = new ThreadState;
         g.threads.push_back(t_state);
     }
+    t_state->clock_cost = clock_cost();
     t_state->active = true;
     static thread_local RetireWorker cleanup;
     (void)cleanup;
@@ -135,14 +142,14 @@ LAT_NO_INSTR ThreadState* state() {
 }
 
 // Open addressing keeps repeated lookups local to the worker.
-LAT_NO_INSTR lat::Histogram<>* lookup(ThreadState* s, void* fn) {
+LAT_NO_INSTR lat::detail::ClassicSamples* lookup(ThreadState* s, void* fn) {
     auto key = reinterpret_cast<std::uintptr_t>(fn);
     std::size_t i = static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ULL) >> (64 - kTableBits));
     for (std::size_t probe = 0; probe < kTableSize; ++probe, i = (i + 1) & (kTableSize - 1)) {
         FnSlot& slot = s->table[i];
         if (slot.fn == fn) return slot.hist.get();
         if (slot.fn == nullptr) {
-            slot.hist = std::make_unique<lat::Histogram<>>();
+            slot.hist = std::make_unique<lat::detail::ClassicSamples>();
             slot.fn = fn;
             return slot.hist.get();
         }
@@ -194,6 +201,7 @@ extern "C" {
 LAT_NO_INSTR __attribute__((noinline)) void __cyg_profile_func_enter(void* fn, void* /*caller*/) {
     if (t_busy || g_disabled.load(std::memory_order_relaxed)) return;
     t_busy = true;
+    const auto outer = lat::Clock::start();
     // Clang can omit exits on a throw. With post-inlining hooks on a downward
     // stack, re-entering at the same or a shallower address proves unwinding.
     // GCC may instrument inline functions sharing a physical frame.
@@ -204,7 +212,7 @@ LAT_NO_INSTR __attribute__((noinline)) void __cyg_profile_func_enter(void* fn, v
     constexpr std::uintptr_t mark = 0;
 #endif
 #ifdef LAT_HAS_TRACE
-    if (lat::profiler::detail::hook(fn, true, filtered_name, mark)) {
+    if (lat::profiler::detail::hook(fn, true, filtered_name, mark, outer)) {
         t_busy = false;
         return;
     }
@@ -224,7 +232,7 @@ LAT_NO_INSTR __attribute__((noinline)) void __cyg_profile_func_enter(void* fn, v
         std::uint64_t parent_hash = (d > 0) ? s->stack[d - 1].path_hash : 0xCBF29CE484222325ULL;
         s->stack[d].fn = fn;
         s->stack[d].stack_mark = mark;
-        s->stack[d].child_ticks = 0;
+        s->stack[d].timing = {outer};
         s->stack[d].path_hash = mix_stack_hash(parent_hash, fn);
         s->stack[d].t0 = lat::Clock::start();  // Start timing last.
     }
@@ -260,14 +268,18 @@ LAT_NO_INSTR void __cyg_profile_func_exit(void* fn, void* /*caller*/) {
             s->dropped += s->depth - d - 1;
             s->depth = d;
             lat::ticks_t total = t1 > s->stack[d].t0 ? (t1 - s->stack[d].t0) : 0;
-            lat::ticks_t self =
-                total > s->stack[d].child_ticks ? (total - s->stack[d].child_ticks) : 0;
-            if (d > 0) s->stack[d - 1].child_ticks += total;
+            const auto& frame = s->stack[d].timing;
+            const auto sample = frame.finish(total, s->clock_cost);
             if (auto* h = lookup(s, fn))
-                h->record(total);
+                h->record(frame, sample);
             else
                 ++s->dropped;
-            record_stack(s, d + 1, s->stack[d].path_hash, self);
+            record_stack(s, d + 1, s->stack[d].path_hash, sample.self);
+            if (d > 0) {
+                const auto outer =
+                    lat::detail::NestedTiming::difference(lat::Clock::stop(), frame.outer_start);
+                s->stack[d - 1].timing.add_child(sample, outer, frame.descendants);
+            }
         }
     }
     t_busy = false;
@@ -323,6 +335,7 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     // Isolate calibration from full tables, live caller frames and worker quotas.
     auto scratch = std::make_unique<ThreadState>();
     auto* previous = t_state;
+    scratch->clock_cost = clock_cost();
     t_state = scratch.get();
     void* dummy = scratch.get();
     constexpr int kTaxWarmup = 10000;
@@ -348,11 +361,11 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     t_state = previous;
     scratch.reset();
     auto conv = calibrate();
-    auto ov = measure_overhead();
+    const Overhead ov{clock_cost()};
     double tax_ns = conv.to_ns(ov.correct(tax_hist->percentile(50)));
 
     std::lock_guard<std::mutex> lk(g.mu);
-    std::unordered_map<void*, std::unique_ptr<Histogram<>>> merged;
+    std::unordered_map<void*, std::unique_ptr<detail::ClassicSamples>> merged;
     std::uint64_t dropped = 0;
     std::uint64_t dropped_stacks = 0;
     for (ThreadState* s : g.threads) {
@@ -361,7 +374,7 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
         for (auto& slot : s->table) {
             if (!slot.fn) continue;
             auto& m = merged[slot.fn];
-            if (!m) m = std::make_unique<Histogram<>>();
+            if (!m) m = std::make_unique<detail::ClassicSamples>();
             m->merge(*slot.hist);
         }
     }
@@ -379,16 +392,14 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     std::vector<ProfileEntry> entries;
     for (auto& [fn, h] : merged) {
         const auto& name = resolve(fn);
-        if (!name.empty()) entries.push_back({name, std::move(h)});
+        if (!name.empty()) entries.push_back(h->entry(name));
     }
 
     std::fprintf(out, "\n== lat profil (-finstrument-functions) | saat: %s, %.3f GHz ==\n",
                  Clock::name, conv.ghz());
-    std::fprintf(
-        out, "Dikkat: sureler KAPSAYICI. Her alt cagri ebeveyne ~%.1f ns kanca vergisi ekler.\n",
-        tax_ns);
-    print_profile(entries, conv, ov.min, out);
-    write_profile_from_env(entries, conv, ov.min,
+    std::fprintf(out, "Corrected inclusive times. Reference empty hook pair: %.1f ns.\n", tax_ns);
+    print_profile(entries, conv, 0, out);
+    write_profile_from_env(entries, conv, 0,
                            ProfileMeta{"instrument", Clock::name, conv.ghz(), conv.to_ns(ov.min),
                                        tax_ns, g.rejected, dropped, dropped_stacks});
 

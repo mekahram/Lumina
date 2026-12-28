@@ -8,6 +8,7 @@
 #include <vector>
 #include "clock.hpp"
 #include "histogram.hpp"
+#include "detail/nested.hpp"
 
 namespace lat {
 
@@ -16,9 +17,40 @@ struct ProfileEntry {
     std::string name;
     std::unique_ptr<Histogram<>> hist;
     std::vector<ticks_t> samples{};
+    std::unique_ptr<Histogram<>> raw{};
+    detail::TimingTotals timing{};
 };
 
 namespace detail {
+
+// Lazy per-function storage shared by classic scopes and compiler hooks.
+struct ClassicSamples {
+    Histogram<> corrected, raw;
+    TimingTotals totals;
+
+    void record(const NestedTiming& frame, DurationSample sample) noexcept {
+        corrected.record(sample.corrected);
+        raw.record(sample.raw);
+        totals.add(frame, sample);
+    }
+    void merge(const ClassicSamples& other) noexcept {
+        corrected.merge(other.corrected);
+        raw.merge(other.raw);
+        totals.merge(other.totals);
+    }
+    void reset() noexcept {
+        corrected.reset();
+        raw.reset();
+        totals = {};
+    }
+    ProfileEntry entry(const std::string& name) const {
+        return {name,
+                std::make_unique<Histogram<>>(corrected),
+                {},
+                std::make_unique<Histogram<>>(raw),
+                totals};
+    }
+};
 
 // Subtract at most the measured duration from each sample. Otherwise short
 // samples cancel unrelated long calls when the overhead exceeds the minimum.
@@ -84,6 +116,10 @@ inline void print_profile(std::vector<ProfileEntry>& entries, const TickConverte
                      static_cast<unsigned long long>(h.count()), total_ns(h) / 1e6,
                      fix(h.percentile(50)), fix(h.percentile(99)), fix(h.percentile(99.9)),
                      fix(h.max()));
+    }
+    if (!entries.empty() && entries.front().raw) {
+        std::fprintf(out, "(ns, corrected for clock reads and nested recording overhead)\n");
+        return;
     }
     std::fprintf(out, "(sureler ns; her olcumden saat vergisi %.1f ns dusuldu)\n",
                  conv.to_ns(overhead_ticks));

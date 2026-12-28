@@ -57,6 +57,12 @@ LAT_NOINLINE int lat_test_catch(int n) {
 LAT_NOINLINE int lat_after_throw(int n) {
     return n + 1;
 }
+LAT_NOINLINE int lat_nested_ten(int n) {
+    volatile int v = n;
+    for (int i = 0; i < 10; ++i)
+        v = lat_after_throw(v);
+    return v;
+}
 LAT_NOINLINE int lat_catch_loop(int count) {
     volatile int n = 0;
     for (int i = 0; i < count; ++i) {
@@ -79,6 +85,7 @@ int main() {
         CHECK(CPU_COUNT(&allowed) == 1);
     }
 #endif
+    CHECK(lat_nested_ten(0) == 10);
     CHECK(lat_catch_loop(1100) == 1100);
     int acc = 0;
     for (int i = 0; i < 1100; ++i)
@@ -128,7 +135,16 @@ int main() {
         return calls < j.find('}', pos) && j.compare(calls, j.find(',', calls) - calls,
                                                      "\"calls\": " + std::to_string(expected)) == 0;
     };
-    CHECK(has_count("lat_after_throw", 1100));
+    CHECK(has_count("lat_after_throw", 1110));
+    const auto pos = j.find("\"name\": \"lat_nested_ten(int)\"");
+    CHECK(pos != std::string::npos);
+    if (pos != std::string::npos) {
+        const auto entry = j.substr(pos, j.find("\"name\":", pos + 1) - pos);
+        CHECK(entry.find("\"child_calls\": 10,") != std::string::npos);
+        CHECK(entry.find("\"descendant_calls\": 10,") != std::string::npos);
+        CHECK(entry.find("\"instrumentation_overhead_ns\":") != std::string::npos);
+        CHECK(entry.find("\"raw\": {") != std::string::npos);
+    }
     CHECK(has_count("lat_catch_loop", 1));
     CHECK(j.find("\"rejected\": " + std::to_string(stats.rejected_threads) + ",") !=
           std::string::npos);
