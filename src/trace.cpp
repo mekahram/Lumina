@@ -56,8 +56,8 @@ Lane* acquire(bool explicitly_registered) noexcept {
     return local;
 }
 
-std::uint32_t find_slot(const Recorder& r, Lane& lane, const char* label, const void* fn,
-                        Kind kind, std::uint64_t budget) noexcept {
+std::uint32_t find_slot(const Recorder& r, Lane& lane, const char* label, const void* fn, Kind kind,
+                        std::uint64_t budget) noexcept {
     // Mix aligned pointers and budget variants. Scale the high word to any
     // configured capacity without dividing on each probe.
     const auto size = static_cast<std::uint32_t>(r.config.max_functions);
