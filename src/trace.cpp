@@ -1,5 +1,6 @@
 #include "trace_internal.hpp"
 #include <lat/cpu.hpp>
+#include <lat/counters.hpp>
 #include <algorithm>
 #include <lat/overhead.hpp>
 #include <atomic>
@@ -30,6 +31,7 @@ struct Control {
 Lane* claim(Recorder& r) noexcept {
     const auto i = r.claimed.fetch_add(1, std::memory_order_relaxed);
     if (i >= r.config.max_threads) {
+        r.failed_registrations.fetch_add(1, std::memory_order_relaxed);
         r.rejected.fetch_add(1, std::memory_order_relaxed);
         return nullptr;
     }
@@ -81,6 +83,13 @@ std::uint32_t find_slot(const Recorder& r, Lane& lane, const char* label, const 
     slot.fn = fn;
     slot.kind = kind;
     slot.budget = budget;
+    if (kind == Kind::counter_scope) {
+        const auto n = lane.counter_series++;
+        if (n < r.config.max_counter_scopes) {
+            slot.hardware = &lane.summaries[n];
+            *slot.hardware = {};
+        }
+    }
     return index;
 }
 
@@ -91,9 +100,12 @@ void clear_capture(Recorder& r) {
         for (std::size_t j = 0; j < lane.functions; ++j)
             lane.slots[j] = Slot{};
         lane.epoch = lane.used = lane.depth = lane.functions = 0;
-        lane.dropped = lane.overflow = lane.migrations = 0;
+        lane.counter_series = 0;
+        lane.event_overflows = lane.function_overflows = 0;
+        lane.peak_depth = lane.overflow = lane.migrations = 0;
     }
     r.rejected.store(0);
+    r.failed_registrations.store(0);
     r.origin = Clock::start();
 }
 
@@ -128,7 +140,14 @@ bool allocate(Recorder& r, Config c) {
     std::unique_ptr<Frame[]> frames(new (std::nothrow) Frame[c.max_threads * c.max_stack_depth]{});
     if (!lanes || !index || !slots || !events || !frames)
         return detail::result(ErrorCode::AllocationFailed);
+    const auto capacity = std::min(c.max_counter_scopes, c.max_functions);
+    std::unique_ptr<CounterSummary[]> summaries;
+    if (capacity) {
+        summaries.reset(new (std::nothrow) CounterSummary[c.max_threads * capacity]{});
+        if (!summaries) return detail::result(ErrorCode::AllocationFailed);
+    }
     for (std::size_t i = 0; i < c.max_threads; ++i) {
+        if (capacity) lanes[i].summaries = summaries.get() + i * capacity;
         lanes[i].index = index.get() + i * c.max_functions;
         lanes[i].slots = slots.get() + i * c.max_functions;
         lanes[i].events = events.get() + i * c.events_per_thread;
@@ -147,6 +166,7 @@ bool allocate(Recorder& r, Config c) {
     r.lanes = std::move(lanes);
     r.index = std::move(index);
     r.slots = std::move(slots);
+    r.summaries = std::move(summaries);
     r.events = std::move(events);
     r.frames = std::move(frames);
     r.claimed.store(0);
@@ -180,31 +200,35 @@ Token enter_frame(Recorder& r, Lane* lane, std::uint64_t current, ticks_t outer,
         return {};
     }
     ++lane->depth;
+    lane->peak_depth = std::max(lane->peak_depth, lane->depth);
     auto& f = lane->stack[depth];
     ++f.sequence;
     auto slot = find_slot(r, *lane, name, fn, kind, budget);
     f.timing = {outer};
     f.fn = fn;
     f.output = nullptr;
-    if (slot < r.config.max_functions && lane->used < r.config.events_per_thread) {
+    // A missing slot loses the aggregate too. Count only one cause per attempt.
+    if (slot >= r.config.max_functions) {
+        ++lane->function_overflows;
+    } else if (lane->used >= r.config.events_per_thread) {
+        ++lane->event_overflows;
+    } else {
         f.output = &lane->events[lane->used++];
         f.output->end = 0;
         f.output->depth = depth;
-    } else {
-        ++lane->dropped;
     }
     const auto cpu = current_cpu();
     f.event = {Clock::start(), 0, 0, 0, slot, depth, cpu, -1};
     return {current, depth, &f, f.sequence};
 }
 
-void leave_frame(Recorder& r, Lane* lane, Token token, std::uint64_t value) noexcept {
-    if (!token.epoch || token.epoch != r.epoch.load(std::memory_order_acquire)) return;
-    if (!lane || lane->epoch != token.epoch || lane->depth <= token.depth) return;
-    if (token.depth >= r.config.max_stack_depth) return;
+Slot* leave_frame(Recorder& r, Lane* lane, Token token, std::uint64_t value) noexcept {
+    if (!token.epoch || token.epoch != r.epoch.load(std::memory_order_acquire)) return nullptr;
+    if (!lane || lane->epoch != token.epoch || lane->depth <= token.depth) return nullptr;
+    if (token.depth >= r.config.max_stack_depth) return nullptr;
     auto& frame = lane->stack[token.depth];
     // A skipped scope can outlive its slot. Check ownership before popping anything.
-    if (token.frame != &frame || token.sequence != frame.sequence) return;
+    if (token.frame != &frame || token.sequence != frame.sequence) return nullptr;
     // A manual RAII span can also close across missing compiler exits.
     // Skipped events retain end == 0 and are reported as incomplete.
     lane->depth = token.depth;
@@ -244,6 +268,7 @@ void leave_frame(Recorder& r, Lane* lane, Token token, std::uint64_t value) noex
         const auto outer = NestedTiming::difference(Clock::stop(), frame.timing.outer_start);
         parent.add_child(sample, outer, frame.timing.descendants);
     }
+    return event.slot < r.config.max_functions ? &lane->slots[event.slot] : nullptr;
 }
 }  // namespace
 
@@ -259,6 +284,7 @@ StorageEstimate estimate_storage(Config c) noexcept {
         return true;
     };
     if (!add(c.max_functions, sizeof(Slot) + sizeof(IndexEntry)) ||
+        !add(std::min(c.max_counter_scopes, c.max_functions), sizeof(CounterSummary)) ||
         !add(c.max_stack_depth, sizeof(Frame)) || !add(c.events_per_thread, sizeof(Event)) ||
         per_thread > (SIZE_MAX - c.label_bytes) / c.max_threads)
         return {0, 0, ErrorCode::MemoryLimitExceeded};
@@ -427,6 +453,68 @@ Session::Scope::Scope(Recorder* r, const char* name, std::chrono::nanoseconds bu
 Session::Scope::~Scope() {
     if (!token_.epoch || lane_->owner.load(std::memory_order_relaxed) != worker) return;
     leave_frame(*recorder_, lane_, token_, 0);
+}
+
+void CounterValue::record(const char* name) const noexcept {
+    if (!valid) return;
+    const auto token = profiler::detail::enter(name, 0, Kind::counter);
+    if (auto* slot = leave_frame(recorder, local, token, count)) {
+        slot->enabled_ns += enabled_ns;
+        slot->running_ns += running_ns;
+    }
+}
+
+CounterScope::CounterScope(const char* name, std::initializer_list<Counter> events,
+                           HardwareCounter::Reader reader) noexcept
+    : recorder_(&recorder) {
+    begin(name, events, reader);
+}
+
+CounterScope::CounterScope(Session& session, const char* name,
+                           std::initializer_list<Counter> events,
+                           HardwareCounter::Reader reader) noexcept
+    : recorder_(session.recorder_.get()) {
+    begin(name, events, reader);
+}
+
+void CounterScope::begin(const char* name, std::initializer_list<Counter> events,
+                         HardwareCounter::Reader reader) noexcept {
+    if (!recorder_ || !name || control) return;
+    const auto epoch = recorder_->epoch.load(std::memory_order_acquire);
+    if (!(epoch & 1)) return;
+    lane_ = recorder_ == &recorder ? acquire(false) : session_lane(*recorder_, false);
+    if (!lane_) return;
+    const auto outer = Clock::start();
+    group_.start(events, reader);
+    token_ = enter_frame(*recorder_, lane_, epoch, outer, name, 0, Kind::counter_scope, nullptr);
+}
+
+CounterScope::~CounterScope() {
+    // Close the timed span before disabling, reading or closing descriptors.
+    auto* slot = token_.epoch ? leave_frame(*recorder_, lane_, token_, 0) : nullptr;
+    group_.stop();
+    if (!slot || !slot->hardware) return;
+    auto& summary = *slot->hardware;
+    for (unsigned i = 0; i < group_.requested.size(); ++i) {
+        if (!group_.requested[i]) continue;
+        const auto& v = group_.readings[i];
+        auto& total = summary.counters[i];
+        if (!v.valid) {
+            ++total.unavailable;
+            continue;
+        }
+        ++total.windows;
+        total.count += v.count;
+        total.enabled_ns += v.enabled_ns;
+        total.running_ns += v.running_ns;
+    }
+    const auto& cycles = group_.readings[static_cast<unsigned>(Counter::cycles)];
+    const auto& instructions = group_.readings[static_cast<unsigned>(Counter::instructions)];
+    if (cycles.valid && instructions.valid && cycles.count) {
+        ++summary.paired_windows;
+        summary.paired_cycles += cycles.count;
+        summary.paired_instructions += instructions.count;
+    }
 }
 
 namespace profiler {

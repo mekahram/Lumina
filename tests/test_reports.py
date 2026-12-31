@@ -54,6 +54,49 @@ class Reports(unittest.TestCase):
             other = checks.series([f], "p99", False)
             self.assertTrue(checks.compare({"bench": checks.stats([5])}, other, 10, 0)[0]["failed"])
 
+    def test_quality_limits(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref, run = Path(d)/"base.json", Path(d)/"run.json"
+            quality = dict(attempted=100, retained=99, discarded=1,
+                           estimated_clock_fraction=.2, calibration_spread_pct=.5)
+            entry = dict(name="fn", calls=99, quality=quality, percentiles_ns={"99": 10})
+            doc = dict(mode="bench", entries=[entry])
+            ref.write_text(json.dumps(doc))
+            run.write_text(json.dumps(doc))
+
+            def compare(*options):
+                return subprocess.run([sys.executable, checks.__file__, "--baseline", str(ref),
+                                       "--candidate", str(run), *options], capture_output=True, text=True)
+
+            limits = ["--min-samples", "99", "--max-discard-ratio", ".01",
+                      "--max-clock-overhead", ".20", "--max-calibration-spread", ".5"]
+            self.assertEqual(compare("--strict", *limits).returncode, 0)
+            self.assertEqual(compare().returncode, 0)
+            for flag, value in zip(limits[::2], ("100", ".009", ".19", ".49")):
+                result = compare(flag, value)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(flag, result.stderr)
+                self.assertIn(str(ref), result.stderr)
+            for flag, value in zip(limits[::2], ("0", "1.01", "nan", "-1")):
+                self.assertEqual(compare(flag, value).returncode, 2)
+
+            quality.update(attempted=1000, retained=1, discarded=999)
+            entry["calls"] = 1
+            run.write_text(json.dumps(doc))
+            result = compare("--strict")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("999/1000", result.stderr)
+            self.assertIn(str(run), result.stderr)
+            self.assertEqual(compare("--min-samples", "2").returncode, 2)
+            quality["retained"] = 2
+            run.write_text(json.dumps(doc))
+            self.assertIn("inconsistent", compare("--max-discard-ratio", "1").stderr)
+            del entry["quality"]
+            run.write_text(json.dumps(doc))
+            self.assertEqual(compare("--strict").returncode, 0)
+            for flag in limits[2::2]:
+                self.assertEqual(compare(flag, "1").returncode, 2)
+
     def test_percentile_decisions(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "trace.json"
@@ -219,7 +262,19 @@ class Reports(unittest.TestCase):
             timed["threads"][0]["entries"][0].update(
                 raw=dict(total_ns=50, self_ns=25), total_ns=34, self_ns=17,
                 instrumentation_overhead_ns=16, overhead_ratio=0.32, child_calls=2, descendant_calls=2)
-            for data in [fixture(), timed, diff]:
+            detailed = fixture()
+            detailed.update(capacity=dict(max_threads=2, max_functions=3, events_per_thread=3, max_counter_scopes=2,
+                                          max_stack_depth=4, memory_limit=600),
+                            rejected_threads=0, suggested=dict(max_threads=2, max_functions=4,
+                            events_per_thread=5, max_stack_depth=4, max_counter_scopes=2, storage_bytes=800))
+            lane = detailed["threads"][0]
+            lane.update(dropped=3, counter_scopes_used=1, counter_scope_overflows=0, events_used=3, functions_used=3, peak_depth=2,
+                        event_buffer_overflows=2, function_table_overflows=1,
+                        stack_overflows=0, incomplete_scopes=0)
+            lane["entries"][0].update(kind="counter_scope", ipc=1.5, ipc_windows=1,
+                counters=dict(cycles=dict(count=100, windows=1, unavailable=0, enabled_ns=400, running_ns=200),
+                              cache_misses=dict(windows=0, unavailable=1)))
+            for data in [fixture(), detailed, timed, diff]:
                 page = report.render(data, "</script>")
                 self.assertEqual(page.count("</script>"), 2)
                 if shutil.which("node"):
@@ -234,6 +289,13 @@ const document={createElement:element,getElementById:k=>elements[k]||(elements[k
 document.getElementById("payload").textContent=""" + json.dumps(payload) + ";"
                     test = """
 search.oninput();
+if(doc.capacity){
+  const flatten=n=>[n.textContent,...n.children.flatMap(flatten)];
+  const rows=flatten(elements.body).join(" ");
+  for(const token of ["Recording capacity","max_functions ≥ 4","events_per_thread ≥ 5",
+                      "increase memory_limit","Scope counters","1.500","50.0%","cache_misses"])
+    if(!rows.includes(token))throw Error("Missing "+token);
+}
 if(doc.corrected_durations_ns){
   const slot = doc.threads[0].entries[0];
   for (const [mode,total] of [["raw",50],["corrected",34]]) {

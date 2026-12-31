@@ -180,14 +180,14 @@ Bu düzeltme bir tahmindir. Ek saat okumaları ve ikinci histogram kayıt maliye
 | Periyodik işin zamanlama sapması | `lat::PeriodicMonitor period("Packet interval", 1ms)` oluştur ve her turda `period.tick()` çağır. İlk tik başlangıçtır. |
 | Kilit beklemesi ve bellek hareketi | `lat::ProfiledMutex` kullanan kilitler ve `lat::TrackedAllocator<T>` kullanan kapsayıcılar izlenir. |
 | Önbellek satırları | `lat::CachePadded<T>` ve `lat::shares_cache_line` ile çalışanların yazdığı alanları ayır ve kontrol et. |
-| Donanım sayaçları | `lat::HardwareCounter` ile aynı iş parçacığında `start()` ve `stop()` çağır. Geçerli sonucu `value.record("Cycles")` ile açık oturuma ekle. |
+| Donanım sayaçları | `lat::HardwareCounter` ile aynı iş parçacığında `start()` ve `stop()` çağır. Geçerli sonucu `value.record("Cycles")` ile açık oturuma ekle. [`lat::CounterScope`](docs/sessions.md#kapsam-süresi-ve-donanım-sayaçları) ile kapsam süresini, çevrimleri, komutları, IPC ve önbellek kaçırmalarını birlikte incele. |
 
 ### Oturum kuralları ve gerçek zamanlı kullanım
 
 - `pause()` ile kaydı duraklat, `resume()` ile sürdür. Sınırı geçen açık çağrılar tamamlanmış ölçümlere girmez. `stop()` oturumu kapatır. Yeni `start()` eski veriyi temizlediği için önce `save()` çağır.
 - Kontrolü tek bir iş parçacığından yürüt. `initialize()`, `start()`, `reset()` ve `save()` sırasında diğer çalışanların kayıt alanlarına erişmediğinden emin ol. Örnekte her oturum için yeni çalışanlar açıldığı için önceki oturum kapatıldıktan sonra yeniden `initialize()` çağrılır.
 - `-DLAT_REALTIME_SAFE=ON` seçildiğinde kayıt dizileri önceden ayrılır, klasik Mod B kapanış raporu kapanır ve çalışanların önceden kaydedilmesi gerekir. Örnek uygulama kilit, bekleme ve bellek tahsisini bilerek gösterir. Gerçek zaman garantisi uygulamanın ve hedef donanımın ayrıca doğrulanmasını gerektirir.
-- Olay tamponu dolduğunda mevcut histogramlar güncellenebilir. **10 longest captured calls** yalnızca saklanan olayları sıralar. `dropped`, `overflow`, `incomplete` ve `rejected` alanlarını kontrol et. [Bellek sınırları ve oturum biçimi](docs/sessions.md).
+- Olay tamponu dolduğunda mevcut histogramlar güncellenebilir. **10 longest captured calls** yalnızca saklanan olayları sıralar. `dropped`, `overflow`, `incomplete` ve `rejected` alanlarını kontrol et. [Recording capacity](docs/sessions.md#kayıp-nedenleri-ve-kapasite) tablosundan kaybın nedenini ve önerilen belleği kontrol et.
 
 ### Filtreler ve semboller
 
@@ -542,6 +542,8 @@ int main() {
 | `cpu_before`, `cpu_after`, `scaling_before_khz`, `scaling_after_khz` | Döngü öncesinde ve sonrasında okunan CPU kimlikleri ve varsa Linux CPUFreq değerleridir. İki okuma arasındaki değişimleri göstermez. |
 
 Son iki satır için `collect_system_stats = true` gerekir. Bu sorgular ölçüm döngüsünün dışında yapılır. Ulaşılamayan isteğe bağlı değerler C++ tarafında boş kalır ve JSON’a eklenmez. Sıfır ölçüldüğünde sıfır raporlanır.
+
+[Ölçüm kalitesi eşikleri](docs/sessions.md#ölçüm-kalitesi-eşikleri) ile karşılaştırmadan önce her koşuyu denetle. Örneğin `--min-samples 10000 --max-discard-ratio 0.01` en az 10.000 tutulmuş örnek ister ve %1’den fazla örnek kaybını reddeder. `--strict` artık aday benchmark’ın bildirdiği atılmış örnekleri de kontrol eder.
 
 ### Sırada bekleme süresi
 

@@ -24,6 +24,16 @@ static bool scripted_reader(lat::Counter event, std::uint64_t& value) noexcept {
     return true;
 }
 
+static unsigned samples_read[4]{};
+static bool counters(lat::Counter event, std::uint64_t& value) noexcept {
+    const auto i = static_cast<unsigned>(event);
+    const auto n = ++samples_read[i];
+    if (event == lat::Counter::branch_misses) return false;
+    if (event == lat::Counter::instructions && n == 4) return false;
+    value = n * (i + 1) * 100;
+    return true;
+}
+
 int main() {
     lat::CachePadded<int> data[2]{};
     if (lat::shares_cache_line(data, data + 1) || !lat::shares_cache_line(data, &data[0].value))
@@ -72,6 +82,10 @@ int main() {
     const auto value = cycles.stop();
     if (!value.valid || value.count != 100 || cycles.stop().valid) return 1;
     value.record("cycles");
+    lat::CounterValue{3, 100, 80, true}.record("partial");
+    {
+        lat::CounterScope scope("timed", {lat::Counter::cycles, lat::Counter::instructions}, bsp);
+    }
     lat::HardwareCounter native(lat::Counter::cycles);
     const bool supported = native.start();
     for (volatile int i = 0; i < 10000; ++i) {
@@ -126,5 +140,70 @@ int main() {
                      "\"interval_min_ns\":90,\"interval_max_ns\":110",
                      "\"kind\":\"lock\",\"budget_ns\":0,\"violations\":0,\"value\":1"})
         if (s.str().find(key) == std::string::npos) return 1;
+    if (s.str().find("\"enabled_ns\":100,\"running_ns\":80") == std::string::npos ||
+        s.str().find("\"ipc_windows\":1,\"ipc\":1") == std::string::npos)
+        return 1;
+
+    using lat::Counter;
+    const auto events = {Counter::cycles, Counter::instructions, Counter::cycles,
+                         Counter::cache_misses, Counter::branch_misses};
+    lat::Session session({1, 2, 2, 1});
+    if (!session.valid()) return 1;
+    { lat::CounterScope idle(session, "idle", events, counters); }
+    if (samples_read[0] || !session.start()) return 1;
+    for (int i = 0; i < 2; ++i) {
+        lat::CounterScope measured(session, "work", events, counters);
+    }
+    // Only the first window has both cycles and instructions. The second is
+    // beyond event capacity, but its valid counts still belong to the series.
+    if (samples_read[0] != 4 || samples_read[3] != 2) return 1;
+    session.pause();
+    if (!session.save("correlated.json") || !session.save("correlated.lat")) return 1;
+    for (auto path : {"correlated.json", "correlated.lat"}) {
+        std::ifstream capture(path, std::ios::binary);
+        std::ostringstream bytes;
+        bytes << capture.rdbuf();
+        const auto text = bytes.str();
+        for (auto field : {"\"kind\":\"counter_scope\"", "\"event_buffer_overflows\":1,",
+                           "\"cycles\":{\"windows\":2,\"unavailable\":0,\"count\":200}",
+                           "\"instructions\":{\"windows\":1,\"unavailable\":1,\"count\":200}",
+                           "\"cache_misses\":{\"windows\":2,\"unavailable\":0,\"count\":600}",
+                           "\"branch_misses\":{\"windows\":0,\"unavailable\":2}",
+                           "\"ipc_windows\":1,\"ipc\":2"})
+            if (text.find(field) == std::string::npos) return 1;
+    }
+    session.resume();
+    {
+        lat::CounterScope stale(session, "work", events, counters);
+        session.reset();
+    }
+    { lat::CounterScope only(session, "work", {Counter::cycles}, counters); }
+    session.stop();
+    if (!session.save("reset-counters.json")) return 1;
+    std::ifstream reset("reset-counters.json");
+    std::ostringstream bytes;
+    bytes << reset.rdbuf();
+    if (bytes.str().find("\"ipc_windows\":0") == std::string::npos ||
+        bytes.str().find("\"ipc\":") != std::string::npos ||
+        bytes.str().find("\"instructions\"") != std::string::npos)
+        return 1;
+    lat::Config config{1, 2, 2, 4};
+    config.max_counter_scopes = 0;
+    const auto plain = lat::estimate_storage(config);
+    config.max_counter_scopes = 1;
+    lat::Session limited(config);
+    if (!limited.valid() || limited.storage_bytes() <= plain.total_bytes ||
+        limited.storage_bytes() != lat::estimate_storage(config).total_bytes || !limited.start())
+        return 1;
+    { lat::CounterScope first(limited, "A", {Counter::cycles}, bsp); }
+    { lat::CounterScope second(limited, "B", {Counter::cycles}, bsp); }
+    limited.stop();
+    if (!limited.save("counter-capacity.json")) return 1;
+    std::ifstream capacity("counter-capacity.json");
+    std::ostringstream report;
+    report << capacity.rdbuf();
+    for (auto field : {"\"counter_scope_overflows\":1,", "\"max_counter_scopes\":2,",
+                       "\"name\":\"B\",\"kind\":\"counter_scope\"", "\"dropped\":0,"})
+        if (report.str().find(field) == std::string::npos) return 1;
     return 0;
 }

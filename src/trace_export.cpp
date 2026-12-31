@@ -36,21 +36,77 @@ void write_percentiles(std::ostream& out, const TraceHistogram& hist,
             << ",\"p999_ns\":" << hist.percentile(99.9);
     }
 }
+
+void write_counters(std::ostream& out, const Slot& slot) {
+    if (slot.kind == Kind::counter) {
+        if (slot.enabled_ns)
+            out << ",\"enabled_ns\":" << slot.enabled_ns << ",\"running_ns\":" << slot.running_ns;
+        return;
+    }
+    if (!slot.hardware) return;
+    const auto& summary = *slot.hardware;
+    const char* names[] = {"cycles", "instructions", "cache_misses", "branch_misses"};
+    out << ",\"counters\":{";
+    const char* separator = "";
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto& t = summary.counters[i];
+        if (!t.windows && !t.unavailable) continue;
+        out << separator << quote(names[i]) << ":{\"windows\":" << t.windows
+            << ",\"unavailable\":" << t.unavailable;
+        if (t.windows) out << ",\"count\":" << t.count;
+        if (t.enabled_ns)
+            out << ",\"enabled_ns\":" << t.enabled_ns << ",\"running_ns\":" << t.running_ns;
+        out << '}';
+        separator = ",";
+    }
+    out << "},\"ipc_windows\":" << summary.paired_windows;
+    if (summary.paired_cycles) {
+        const auto ipc = static_cast<double>(summary.paired_instructions) / summary.paired_cycles;
+        out << ",\"ipc\":" << ipc;
+    }
+}
 }  // namespace
 
 bool write_capture(const Recorder& recorder, const std::string& path) {
     const bool binary = path.size() >= 4 && path.compare(path.size() - 4, 4, ".lat") == 0;
     const auto& r = recorder;
     const auto threads = std::min(r.claimed.load(), r.config.max_threads);
+    const auto& c = r.config;
+    auto suggested = c;
+    if (r.failed_registrations.load() && c.max_threads < UINT32_MAX) ++suggested.max_threads;
+    for (std::size_t i = 0; i < threads; ++i) {
+        const auto& lane = r.lanes[i];
+        suggested.max_counter_scopes = std::max(suggested.max_counter_scopes, lane.counter_series);
+        if (lane.function_overflows && c.max_functions < UINT32_MAX)
+            suggested.max_functions = c.max_functions + 1;
+        if (lane.overflow && c.max_stack_depth < UINT32_MAX)
+            suggested.max_stack_depth = c.max_stack_depth + 1;
+        const auto extra = std::min<std::uint64_t>(lane.event_overflows, SIZE_MAX - lane.used);
+        suggested.events_per_thread =
+            std::max(suggested.events_per_thread, lane.used + static_cast<std::size_t>(extra));
+    }
+    const auto estimate = estimate_storage(suggested);
     std::ostringstream meta;
     meta.imbue(std::locale::classic());
     meta << "{\"mode\":\"trace\",\"version\":1,\"clock\":" << quote(Clock::name)
          << ",\"resolution_ns\":" << r.clock.to_ns(1.0)
          << ",\"overhead_ns\":" << r.clock.to_ns(r.clock_cost) << ",\"storage_bytes\":" << r.bytes
          << ",\"histogram_max_relative_error\":" << TraceHistogram::kMaxRelativeError
+         << ",\"capacity\":{\"max_threads\":" << c.max_threads
+         << ",\"max_functions\":" << c.max_functions << ",\"max_stack_depth\":" << c.max_stack_depth
+         << ",\"events_per_thread\":" << c.events_per_thread
+         << ",\"max_counter_scopes\":" << c.max_counter_scopes
+         << ",\"memory_limit\":" << c.memory_limit
+         << "},\"suggested\":{\"max_threads\":" << suggested.max_threads
+         << ",\"max_functions\":" << suggested.max_functions
+         << ",\"max_stack_depth\":" << suggested.max_stack_depth
+         << ",\"max_counter_scopes\":" << suggested.max_counter_scopes
+         << ",\"events_per_thread\":" << suggested.events_per_thread
+         << ",\"storage_bytes\":" << estimate.total_bytes << "}"
+         << ",\"rejected_threads\":" << r.failed_registrations.load()
          << ",\"rejected\":" << r.rejected.load() << ",\"threads\":[";
-    const char* kinds[] = {"scope",   "function", "period", "allocation",
-                           "release", "lock",     "sample", "counter"};
+    const char* kinds[] = {"scope", "function", "period",  "allocation",   "release",
+                           "lock",  "sample",   "counter", "counter_scope"};
     std::vector<bool> visible(threads * r.config.max_functions);
     // Reuse one dense accumulator without modifying a paused capture.
     auto scratch = std::make_unique<Slot>();
@@ -66,8 +122,17 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
             else
                 ++unfinished;
         }
+        const auto reserved = std::min(lane.counter_series, c.max_counter_scopes);
         meta << "{\"id\":" << i << ",\"name\":" << quote(lane.name)
-             << ",\"dropped\":" << lane.dropped << ",\"overflow\":" << lane.overflow
+             << ",\"events_used\":" << lane.used << ",\"functions_used\":" << lane.functions
+             << ",\"peak_depth\":" << lane.peak_depth
+             << ",\"counter_scopes_used\":" << reserved
+             << ",\"counter_scope_overflows\":" << lane.counter_series - reserved
+             << ",\"event_buffer_overflows\":" << lane.event_overflows
+             << ",\"function_table_overflows\":" << lane.function_overflows
+             << ",\"stack_overflows\":" << lane.overflow << ",\"incomplete_scopes\":" << unfinished
+             << ",\"dropped\":" << lane.event_overflows + lane.function_overflows
+             << ",\"overflow\":" << lane.overflow
              << ",\"incomplete\":" << unfinished << ",\"migrations\":" << lane.migrations
              << ",\"entries\":[";
         bool first = true;
@@ -98,6 +163,7 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
                      << (values.corrected.size() == h.count() ? "true" : "false");
             }
             write_percentiles(meta, h, values.corrected);
+            write_counters(meta, s);
             if (s.raw.count()) {
                 const auto& raw = s.raw;
                 const auto cost = raw.total() - h.total();

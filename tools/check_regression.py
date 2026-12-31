@@ -41,7 +41,44 @@ def legacy_samples(doc):
     return samples
 
 
-def series(paths, metric, enforce, kinds=None):
+def check_quality(entry, label, enforce, limits):
+    """Evaluate each run independently, before averaging across replicas."""
+    calls = entry["calls"]
+    if type(calls) is not int or calls <= 0:
+        raise ValueError(f"{label}: invalid sample count")
+    minimum = limits.get("min_samples")
+    if minimum is not None and calls < minimum:
+        raise ValueError(f"{label}: {calls} samples below --min-samples {minimum}")
+
+    quality = entry.get("quality")
+    ratio_limit = limits.get("max_discard_ratio")
+    if enforce and quality is not None and ratio_limit is None:
+        ratio_limit = 0
+    if ratio_limit is not None:
+        keys = ("attempted", "retained", "discarded")
+        if not isinstance(quality, dict) or not all(type(quality.get(k)) is int for k in keys):
+            raise ValueError(f"{label}: missing or invalid discard counts")
+        tried, kept, discarded = (quality[k] for k in keys)
+        if kept != calls or discarded < 0 or tried != kept + discarded:
+            raise ValueError(f"{label}: inconsistent discard counts")
+        if discarded / tried > ratio_limit:
+            raise ValueError(f"{label}: {discarded}/{tried} discarded exceeds "
+                             f"--max-discard-ratio {ratio_limit}")
+    for field, option in (("estimated_clock_fraction", "max_clock_overhead"),
+                          ("calibration_spread_pct", "max_calibration_spread")):
+        limit = limits.get(option)
+        if limit is None:
+            continue
+        value = quality.get(field) if isinstance(quality, dict) else None
+        if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+                or (field == "estimated_clock_fraction" and value > 1)):
+            raise ValueError(f"{label}: missing or invalid {field}")
+        if value > limit:
+            flag = option.replace("_", "-")
+            raise ValueError(f"{label}: {field} {value} exceeds --{flag} {limit}")
+
+
+def series(paths, metric, enforce, kinds=None, *, limits=None):
     counters = metric == "counter-mean"
     values = {}
     for path in paths:
@@ -52,7 +89,8 @@ def series(paths, metric, enforce, kinds=None):
         if enforce and doc.get("rejected"):
             raise ValueError(f"{path} rejected thread registration")
         for thread in threads:
-            if enforce and any(thread.get(k) for k in ("overflow", "incomplete", "dropped", "dropped_stacks")):
+            if enforce and any(thread.get(k) for k in ("overflow", "incomplete", "dropped", "dropped_stacks",
+                                                         "counter_scope_overflows")):
                 raise ValueError(f"{path} contains incomplete data")
             for e in thread["entries"]:
                 if kinds is not None and e.get("kind") not in kinds:
@@ -67,6 +105,7 @@ def series(paths, metric, enforce, kinds=None):
                         name += f' [{e["budget_ns"]} ns]'
                 if name in run:
                     raise ValueError(f"Ambiguous series {name} in {path}")
+                check_quality(e, f"{path} / {name}", enforce, limits or {})
                 if enforce and e.get("violations"):
                     raise ValueError(f"Budget exceeded for {name} in {path}")
                 if counters:
@@ -91,7 +130,7 @@ def series(paths, metric, enforce, kinds=None):
                     value = e[metric+"_ns"]
                 else:
                     value = e["percentiles_ns"][metric[1:]]
-                if not math.isfinite(value) or value < 0 or e["calls"] <= 0:
+                if not math.isfinite(value) or value < 0:
                     raise ValueError(f"Invalid measurements for {name}")
                 run[name] = value
         if not run and not counters and "threads" in doc:
@@ -124,21 +163,33 @@ def main():
     parser.add_argument("--max-regression", type=float, default=5, help="allowed percent increase")
     parser.add_argument("--tolerance-ns", type=float, default=0)
     parser.add_argument("--strict", action="store_true", help="reject drops and candidate budget violations")
+    parser.add_argument("--min-samples", type=int, help="minimum retained samples per run and series")
+    parser.add_argument("--max-discard-ratio", type=float, help="discarded/attempted in [0, 1]")
+    parser.add_argument("--max-clock-overhead", type=float, help="estimated clock fraction in [0, 1]")
+    parser.add_argument("--max-calibration-spread", type=float, help="maximum calibration spread in percent")
     parser.add_argument("-o", "--output", type=Path, help="write machine-readable JSON")
     args = parser.parse_args()
     if any(not math.isfinite(v) or v < 0 for v in (args.max_regression, args.tolerance_ns)):
         parser.error("Thresholds must be finite and nonnegative")
+    if args.min_samples is not None and args.min_samples < 1:
+        parser.error("--min-samples must be positive")
+    for value in (args.max_discard_ratio, args.max_clock_overhead):
+        if value is not None and not 0 <= value <= 1:
+            parser.error("Fraction limits must be within [0, 1]")
+    spread = args.max_calibration_spread
+    if spread is not None and (not math.isfinite(spread) or spread < 0):
+        parser.error("--max-calibration-spread must be finite and nonnegative")
     unit = "count" if args.metric == "counter-mean" else "ns"
     if unit == "count" and args.tolerance_ns:
         parser.error("--tolerance-ns cannot be used with counter-mean")
     try:
-        baseline = series(args.baseline, args.metric, False)
-        current = series(args.candidate, args.metric, args.strict)
+        baseline = series(args.baseline, args.metric, False, limits=vars(args))
+        current = series(args.candidate, args.metric, args.strict, limits=vars(args))
         rows = compare(baseline, current, args.max_regression, args.tolerance_ns, unit)
         if args.output:
             args.output.write_text(json.dumps(dict(metric=args.metric, results=rows), indent=2,
                                               allow_nan=False), encoding="utf-8")
-    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError) as err:
+    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, OverflowError) as err:
         parser.error(str(err))
     mean_key, threshold_key = f"mean_{unit}", f"threshold_{unit}"
     for row in rows:

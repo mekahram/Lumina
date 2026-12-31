@@ -87,7 +87,7 @@ int main() {
 
 ## Bellek tahmini ve kayıtlı etiketler
 
-`lat::estimate_storage(config)` kalibrasyon yapmadan ve bellek ayırmadan hedef platformdaki kayıt dizilerinin boyutunu hesaplar. `per_thread_bytes` bir çalışanın yuvasını, indeksini, fonksiyon tablolarını, çağrı yığınını ve olay tamponunu kapsar. Toplam ihtiyaç `max_threads * per_thread_bytes + label_bytes` kadardır. Bu hesap `lat::initialize()` ve `lat::Session` ile ortaktır. Klasik Mod B, ayırıcı ek yükü, yönetim nesneleri ve rapor yazarken kullanılan geçici bellek bu toplama dahil değildir.
+`lat::estimate_storage(config)` kalibrasyon yapmadan ve bellek ayırmadan hedef platformdaki kayıt dizilerinin boyutunu hesaplar. `per_thread_bytes` bir çalışanın yuvasını, indeksini, fonksiyon tablolarını, sayaç özetlerini, çağrı yığınını ve olay tamponunu kapsar. Toplam ihtiyaç `max_threads * per_thread_bytes + label_bytes` kadardır. Bu hesap `lat::initialize()` ve `lat::Session` ile ortaktır. Klasik Mod B, ayırıcı ek yükü, yönetim nesneleri ve rapor yazarken kullanılan geçici bellek bu toplama dahil değildir.
 
 ```cpp
 #include <lat/lat.hpp>
@@ -151,6 +151,23 @@ Her seri için tamamlanan tüm çağrıların olayları saklandıysa dışa akta
 
 `PeriodicMonitor` ardışık tikler arasındaki gerçek aralığı ve hedeften mutlak sapmayı tutar. Hedeften uzun her aralık bir kez sayılır. `lat::TrackedAllocator<T>` ile oluşturulan kapsayıcılar ayrılan ve geri verilen baytları raporlar. Bu değerler süreç belleğini veya sızıntıları doğrudan göstermez. `lat::ProfiledMutex` ilk `try_lock()` başarısızlıklarını ve kilit alma sürelerini toplar. `lat::CachePadded<T, 64>` ile alanları hizalayabilir, `lat::shares_cache_line<64>(&a, &b)` ile iki başlangıç adresini karşılaştırabilirsin. Satır boyutunu hedef işlemciye göre seç.
 
+### Kayıp nedenleri ve kapasite
+
+HTML raporundaki **Recording capacity** bölümü her iş parçacığı için kullanılan ve ayrılan olay, fonksiyon ve sayaç özeti sayılarını, ayrıca ulaşılan yığın derinliğini gösterir. Bu tablo tüm oturumu kapsar.
+
+| Alan | Etki ve öneri |
+|---|---|
+| `event_buffer_overflows` | Zaman çizelgesinde yer kalmadı. Tamamlanan çağrı özete girer. `events_per_thread` değerini artır. |
+| `function_table_overflows` | Yeni seri açılamadı. Bu çağrı hem zaman çizelgesinden hem özetten eksilir. `max_functions` değerini artır. |
+| `stack_overflows` | İç içe kapsam derinliği sınırı aştı. `max_stack_depth` değerini artır. |
+| `counter_scope_overflows` | Sayaç özeti için yer bulamayan seri sayısıdır. Süreler kaydedilir. `max_counter_scopes` değerini artır. |
+| `incomplete_scopes` | Başlangıcı saklanan kapsamın geçerli bitişi yok. Duraklatma, kapanış ve istisna yollarını kontrol et. |
+| `rejected_threads` | Oturum genelinde kapasite yüzünden reddedilen kayıt girişimi sayısıdır. Tekrar deneyen aynı çalışan birden fazla sayılabilir. `max_threads` değerini incele. |
+
+JSON ve LAT1 üstverisinde `capacity` geçerli ayarları, `suggested` sonraki deneme için alt sınırları verir. Olay önerisi en yoğun iş parçacığındaki saklanan ve tampona sığmayan olayların toplamına dayanır. Sayaç havuzu için gözlenen seri sayısı kullanılır. İş parçacığı, fonksiyon ve yığın sınırında gerçek gereksinim bilinmediğinden ilk adım olarak bir yuva eklenir. `suggested.storage_bytes` yeni ayarlar için `lat::estimate_storage()` sonucudur. Bellek sınırını kontrol edip ölçümü yinele. Kayıtçı ayarları kendiliğinden değiştirmez.
+
+Eski alanlar korunur. `dropped` olay ve fonksiyon taşmalarının toplamıdır. İkisi aynı anda doluysa yalnızca fonksiyon taşması sayılır. `overflow` ve `incomplete` sırasıyla yığın taşmasını ve yarım kapsamları gösterir. `rejected` kayıtsız çalışanlardan gelen reddedilmiş ölçümleri de içerir. Aynı kayıpları iki kez toplama.
+
 ## Kaynak satırları
 
 `python3 tools/plot_profile.py session.lat -e ./app --source-root . -o source.html`
@@ -191,6 +208,25 @@ python3 tools/check_regression.py --baseline before.lat --candidate after.lat \
 
 Klasik Mod B JSON çıktısında `rejected` kayıt alanı bulamayan iş parçacıklarını, `dropped` kaydedilemeyen çağrıları, `dropped_stacks` tablo dolduğunda kaydedilemeyen çağrı yollarını sayar. Kalibrasyon kendi tablolarını kullanır. `--strict` adayda bu sayaçlardan biri sıfırdan büyükse karşılaştırmayı reddeder. Eski dosyalarda bulunmayan sayaçlardan kayıp tespit edilemez. Karşılaştırma grafiklerinde sıfıra bölme gerektiren oranlar `N/A` ile gösterilir. İki süre de sıfır olduğunda `Both 0 ns` yazılır.
 
+### Ölçüm kalitesi eşikleri
+
+```sh
+python3 tools/check_regression.py --baseline before.json --candidate after.json \
+  --metric p99 --strict --min-samples 10000 --max-discard-ratio 0.01 \
+  --max-clock-overhead 0.20 --max-calibration-spread 0.5
+```
+
+Bu örnek `Bench` JSON çıktısı içindir. Dört sınır birbirinden bağımsızdır. Açıkça verilen sınırlar hem referans hem aday tarafında her dosya ve seriye ortalama alınmadan önce uygulanır. Eşiğe eşit ölçümler kabul edilir. İstenen alan eksikse veya sınır aşılırsa araç karşılaştırmayı durdurur, dosya ve seri adını bildirir ve 2 döndürür. Süre regresyonu için çıkış kodu 1’dir.
+
+| Seçenek | Anlamı |
+|---|---|
+| `--min-samples 10000` | En az 10.000 tutulmuş örnek. Toplu ölçümde bir grup tek örnektir. Oturum ve klasik profillerde `calls` kullanılır. |
+| `--max-discard-ratio 0.01` | Atılan örnek / denenen örnek oranı en fazla %1. |
+| `--max-clock-overhead 0.20` | Tahmini saat okuma payı en fazla %20. |
+| `--max-calibration-spread 0.5` | Kalibrasyon yayılımı en fazla %0,5. Kalibrasyon gerektirmeyen bir saat için bu seçeneği çıkar. |
+
+`--strict`, kalite bilgisi taşıyan aday benchmark’ta varsayılan olarak atılmış örnek kabul etmez. `--max-discard-ratio` verirsen bu sınır geçerli olur. Eski dosyalarda `quality` yoksa açıkça istenmeyen alanlar aranmaz. Katı mod ayrıca aday oturumdaki sayaç havuzu taşmalarını reddeder.
+
 ## Canlı ve uzak inceleme
 
 ```sh
@@ -217,6 +253,44 @@ Sayaç penceresini aynı iş parçacığında başlatıp bitir. `record` açık 
 - Linux [perf_event_open](https://man7.org/linux/man-pages/man2/perf_event_open.2.html) ile kullanıcı alanında `cycles`, `instructions`, `cache_misses` ve `branch_misses` sunar. Destek ve izinler sisteme bağlıdır. `running_ns` değeri `enabled_ns` değerinden küçükse sayaç zamanın bir bölümünde çalışmıştır. Otomatik ölçekleme yapılmaz.
 - Windows [QueryThreadCycleTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime) üzerinden yalnızca iş parçacığı çevrimlerini okur.
 - VxWorks için `lat::HardwareCounter counter(event, read_board_counter)` kullan. BSP aracılığıyla `bool read_board_counter(lat::Counter, std::uint64_t&) noexcept` fonksiyonunu sağla. Taşmaları genişletilmiş, artan sayacı döndür. Erişim yoksa `false` döndür. Kart adaptörü verilmediğinde yerleşik sayaç başlatılmaz.
+
+### Kapsam süresi ve donanım sayaçları
+
+`lat::trace` ile bağla. Varsayılan kayıtçıda `lat::CounterScope scope("ProcessPacket", {lat::Counter::cycles});` kullanabilirsin. Bağımsız kayıt için ilk parametreye oturumu ver.
+
+```cpp
+#include <lat/lat.hpp>
+
+int main() {
+    lat::Config config;
+    config.max_threads = 1;
+    config.max_counter_scopes = 2;
+    lat::Session session(config);
+    if (!session.valid() || !session.start()) return 1;
+    std::uint64_t value = 1;
+    for (int i = 0; i < 20; ++i) {
+        lat::CounterScope scope(session, "ProcessPacket",
+                                {lat::Counter::cycles, lat::Counter::instructions,
+                                 lat::Counter::cache_misses, lat::Counter::branch_misses});
+        for (int j = 0; j < 10000; ++j) {
+            value = (value ^ (value >> 29)) * 6364136223846793005ULL;
+            lat::do_not_optimize(value);
+        }
+    }
+    session.stop();
+    return !(session.save("packet.lat") && session.save("packet.json"));
+}
+```
+
+`python3 tools/plot_profile.py packet.lat -o packet.html` ile **Scope counters** tablosunu aç. Sonuçlar iş parçacığı ve kapsam serisi başına toplanır. Süre tüm tamamlanan çağrıları içerir. Her sayaç için ham toplam, geçerli pencere sayısı (`windows`), eksik okuma sayısı (`unavailable`) ve geçerli pencere başına ortalama gösterilir. Okunamayan sayaç ile ölçülen sıfır ayrılır. `ipc` yalnızca iki sayacı da geçerli ve çevrimi sıfırdan büyük olan `ipc_windows` pencerelerinin toplam komut sayısının toplam çevrim sayısına oranıdır.
+
+Linux’ta açılabilen sayaçlar aynı perf grubunda başlatılıp durdurulur. `enabled_ns` ve `running_ns` mevcutsa kayıtlı pencereler üzerinden toplanır. **Coverage** çalışılan sürenin etkin süreye oranıdır. Ham değerler ölçeklenmez. `CounterValue::record()` ile ayrı kaydedilen sayaçların zaman bilgileri de dışa aktarılır. `counter-mean` bağımsız sayaçları karşılaştırır. `counter_scope` süre serisi olarak karşılaştırılır.
+
+Kapsam aynı iş parçacığında kapanmalı ve adı dışa aktarma bitene kadar yaşamalı. Sayaç başlatma ve okuma işlemleri ölçülen kapsam süresinin dışındadır. Sayaç penceresi zaman damgalarını ve kayıt işlemlerinin bir kısmını da içerir. Üst kapsam bu maliyeti görebilir. Çok kısa işleri bir grup halinde ölç. Standart kapsamlar donanım sayacı açmaz.
+
+`max_counter_scopes` çalışan başına farklı sayaç serilerini sınırlar. Varsayılan değer 8’dir ve en fazla `max_functions` kadar yer ayrılır. Sıfır verirsen sayaç özeti havuzu ayrılmaz. Dar bellek sınırlarında yeni tahmini kontrol et. Kütüphane ve uygulamayı aynı ayarlarla birlikte derle.
+
+Windows yerleşik olarak yalnızca çevrimleri destekler. İzin veya donanım yoksa süre yine kaydedilir. İsteğe bağlı son parametre olarak `HardwareCounter::Reader` türünde monoton bir kart okuyucusu verebilirsin. `LAT_REALTIME_SAFE` derlemesinde `CounterScope` yerleşik sistem sayaçlarını açmaz. Bu modda sayaç için gerçek zaman koşullarını sağlayan bir okuyucu ver.
 
 ## Örnekleme
 

@@ -76,7 +76,7 @@ int main() {
     rec::stop();
     const auto before = capture();
     const auto bytes = rec::storage_bytes();
-    for (int i = 1; i <= 6; ++i) {
+    for (int i = 1; i <= 7; ++i) {
         fail_at = i;
         CHECK(!lat::initialize({2, 8, 4, 64, 1024 * 1024, 64}));
         CHECK(!fail_at && lat::last_error() == lat::ErrorCode::AllocationFailed);
@@ -129,6 +129,7 @@ int main() {
     hooks::leave(token);
     rec::stop();
     const auto bounded = capture();
+    CHECK(bounded.find("\"stack_overflows\":1,\"incomplete_scopes\":1,") != std::string::npos);
     CHECK(bounded.find("\"overflow\":1,") != std::string::npos);
     CHECK(bounded.find("\"incomplete\":1,") != std::string::npos);
     CHECK(bounded.find("\"rejected\":1,") != std::string::npos);
