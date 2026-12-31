@@ -19,13 +19,19 @@ enum class Response { denied, enable_failed, disable_failed, truncated, unschedu
 static Response response;
 static int descriptor = -1;
 static std::uint64_t expected;
+static bool grouped = false;
+static int leader = -1;
 
 extern "C" long __wrap_syscall(long number, ...) {
     CHECK(number == SYS_perf_event_open);
     va_list args;
     va_start(args, number);
     const auto* attr = va_arg(args, perf_event_attr*);
+    CHECK(va_arg(args, int) == 0);
+    CHECK(va_arg(args, int) == -1);
+    CHECK(va_arg(args, int) == leader);
     va_end(args);
+    if (grouped) expected = leader < 0 ? PERF_COUNT_HW_CPU_CYCLES : PERF_COUNT_HW_INSTRUCTIONS;
     CHECK(attr->type == PERF_TYPE_HARDWARE && attr->config == expected);
     CHECK(attr->disabled && attr->exclude_kernel && attr->exclude_hv);
     CHECK(attr->read_format == (PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING));
@@ -36,11 +42,20 @@ extern "C" long __wrap_syscall(long number, ...) {
     const auto bytes = response == Response::truncated ? sizeof(values[0]) : sizeof(values);
     CHECK(write(fds[1], values, bytes) == static_cast<ssize_t>(bytes));
     CHECK(close(fds[1]) == 0);
+    if (grouped && leader < 0) leader = fds[0];
     return descriptor = fds[0];
 }
 
 extern "C" int __wrap_ioctl(int fd, unsigned long request, ...) {
-    CHECK(fd == descriptor);
+    if (grouped) {
+        CHECK(fd == leader);
+        va_list args;
+        va_start(args, request);
+        CHECK(va_arg(args, int) == PERF_IOC_FLAG_GROUP);
+        va_end(args);
+    } else {
+        CHECK(fd == descriptor);
+    }
     if (request == PERF_EVENT_IOC_ENABLE) return response == Response::enable_failed ? -1 : 0;
     CHECK(request == PERF_EVENT_IOC_DISABLE);
     return response == Response::disable_failed ? -1 : 0;
@@ -73,4 +88,24 @@ int main() {
             if (descriptor >= 0) CHECK(fcntl(descriptor, F_GETFD) == -1 && errno == EBADF);
         }
     }
+#ifndef LAT_REALTIME_SAFE
+    grouped = true;
+    for (auto r : {Response::ok, Response::enable_failed, Response::disable_failed,
+                   Response::truncated, Response::unscheduled}) {
+        response = r;
+        leader = -1;
+        lat::detail::CounterGroup group;
+        group.start({Counter::cycles, Counter::instructions}, nullptr);
+        group.stop();
+        CHECK(leader >= 0 && descriptor != leader);
+        CHECK(fcntl(leader, F_GETFD) == -1 && errno == EBADF);
+        CHECK(fcntl(descriptor, F_GETFD) == -1 && errno == EBADF);
+        for (int i : {0, 1}) {
+            const auto& reading = group.readings[i];
+            CHECK(reading.valid == (r == Response::ok));
+            if (reading.valid)
+                CHECK(reading.count == 417 && reading.enabled_ns == 91 && reading.running_ns == 52);
+        }
+    }
+#endif
 }

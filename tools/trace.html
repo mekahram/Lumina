@@ -211,11 +211,32 @@ function session(){
     const entries=all.filter(e=>threadOK(e)&&matches(e.name)).sort((a,b)=>b.total_ns-a.total_ns);
     const grid=el(body,"div",undefined,"grid");
     const sum=key=>doc.threads.reduce((n,t)=>n+t[key],0);
-    const lost=sum("dropped")+sum("incomplete")+sum("overflow")+doc.rejected;
+    const counterLoss=doc.threads.reduce((n,t)=>n+(t.counter_scope_overflows||0),0);
+    const lost=counterLoss+sum("dropped")+sum("incomplete")+sum("overflow")+doc.rejected;
     card(grid,"Captured events",count(events.length));card(grid,"Trace storage",count(doc.storage_bytes)+" B");
     card(grid,"CPU changes",count(sum("migrations")));card(grid,"Recording issues",count(lost),lost>0);
     const q=el(body,"p","Clock "+doc.clock+"  ·  tick "+ns(doc.resolution_ns)+"  ·  minimum read pair "+ns(doc.overhead_ns));
-    if(lost)el(body,"p","Partial capture · "+sum("dropped")+" dropped · "+sum("overflow")+" stack overflows · "+sum("incomplete")+" unfinished · "+doc.rejected+" registration rejections. Rankings and stacks cover retained events only.","warn");
+    if(lost)el(body,"p","Partial capture · "+sum("dropped")+" dropped · "+sum("overflow")+" stack overflows · "+sum("incomplete")+" unfinished · "+doc.rejected+" registration rejections · "+counterLoss+" counter series without storage. Rankings and stacks cover retained events only.","warn");
+    if(doc.capacity){
+      const c=doc.capacity, s=doc.suggested;
+      const details=section("Recording capacity","Usage covers the whole capture. Buffer losses keep aggregates. Missing function slots lose both events and aggregates.");
+      const usage=(used,max)=>count(used)+" / "+count(max);
+      el(details,"p","Threads "+usage(doc.threads.length,c.max_threads)+" · rejected registrations "+count(doc.rejected_threads)+
+        " · storage "+usage(doc.storage_bytes,c.memory_limit)+" bytes");
+      table(details,["Thread","Events","Functions","Peak depth","Counter series","Counter pool full","Buffer full","Table full","Stack full","Incomplete"],
+        doc.threads.map(t=>[t.label,usage(t.events_used,c.events_per_thread),usage(t.functions_used,c.max_functions),
+          usage(t.peak_depth,c.max_stack_depth),usage(t.counter_scopes_used,c.max_counter_scopes),
+          count(t.counter_scope_overflows),count(t.event_buffer_overflows),count(t.function_table_overflows),
+          count(t.stack_overflows),count(t.incomplete_scopes)]));
+      const changes=["max_threads","max_functions","max_stack_depth","events_per_thread","max_counter_scopes"]
+        .filter(k=>s[k]>c[k]).map(k=>k+" ≥ "+count(s[k]));
+      if(changes.length){
+        const budget=s.storage_bytes ? count(s.storage_bytes)+" bytes"+(s.storage_bytes>c.memory_limit?" (increase memory_limit)":"") : "size overflow";
+        el(details,"p","Try at least "+changes.join(", ")+" · "+budget+". Recheck after resizing. Lost labels and deeper stacks may require more.","warn");
+      }
+      if(doc.rejected>doc.rejected_threads)el(details,"p","Check worker registration before recording.","warn");
+      if(sum("incomplete_scopes"))el(details,"p","Close active scopes before pausing or stopping.","warn");
+    }
     if(entries.some(e=>e.percentiles_exact===false))
       el(body,"p","Incomplete series use histogram estimates for percentiles. Maximum relative error: "+(100*doc.histogram_max_relative_error)+"%.","warn");
     const near=entries.filter(e=>e.p50_ns<=2*Math.max(doc.resolution_ns,doc.overhead_ns)).length;
@@ -272,7 +293,20 @@ function session(){
     const totals=section("Session totals","All recorded aggregates for the selected threads and names, including calls beyond the timeline limit. CPU filtering applies to captured events above.");
     const timed=entries.filter(e=>e.kind!=="period"&&e.kind!=="counter");
     const counters=entries.filter(e=>e.kind==="counter");
-    if(counters.length)table(section("Hardware counters","Raw counts over recorded windows."),["Counter","Thread","Windows","Count"],counters.map(e=>[e.name,e.thread,count(e.calls),count(e.value)]));
+    const coverage=e=>e.enabled_ns ? (100*e.running_ns/e.enabled_ns).toFixed(1)+"%" : "—";
+    if(counters.length)table(section("Hardware counters","Raw counts and the fraction of enabled time spent running."),
+      ["Counter","Thread","Windows","Count","Running"],counters.map(e=>[e.name,e.thread,count(e.calls),count(e.value),coverage(e)]));
+    const correlated=entries.filter(e=>e.counters);
+    if(correlated.length){
+      const panel=section("Scope counters","Latency covers all completed calls. Counts are unscaled. IPC uses only windows with both readings and nonzero cycles.");
+      const perCall=c=>c?.windows ? (c.count/c.windows).toFixed(2) : "—";
+      table(panel,["Scope","Thread","Mean time","Cycles/window","Instructions/window","Cache misses/window","Branch misses/window","IPC","IPC windows"],
+        correlated.map(e=>[e.name,e.thread,ns(e.total_ns/e.calls),perCall(e.counters.cycles),perCall(e.counters.instructions),
+          perCall(e.counters.cache_misses),perCall(e.counters.branch_misses),e.ipc==null?"—":e.ipc.toFixed(3),count(e.ipc_windows)]));
+      table(panel,["Scope","Thread","Counter","Total","Valid windows","Unavailable","Enabled","Running","Coverage"],
+        correlated.flatMap(e=>Object.entries(e.counters).map(([key,c])=>[e.name,e.thread,key,c.windows?count(c.count):"—",
+          count(c.windows),count(c.unavailable),c.enabled_ns?ns(c.enabled_ns):"—",c.enabled_ns?ns(c.running_ns):"—",coverage(c)])));
+    }
     table(totals,["Function","Thread","Kind","Calls","Total","p50","p99","p99.9","Max","Budget","Late"],timed.map(e=>
       [sourceLink(e,e.name),e.thread,e.kind,count(e.calls),ns(e.total_ns),ns(e.p50_ns),ns(e.p99_ns),e.p999_ns==null?"—":ns(e.p999_ns),ns(e.max_ns),e.budget_ns?ns(e.budget_ns):"—",count(e.violations)]));
     if(timing)table(section("Instrumentation overhead","Totals across completed calls, including hidden callees. Self time excludes direct children."),

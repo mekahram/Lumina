@@ -120,6 +120,10 @@ int main() {
           std::string::npos);
     CHECK(data.find("\"budget_ns\":0,\"violations\":0,\"value\":0,\"calls\":2,") !=
           std::string::npos);
+    CHECK(data.find("\"function_table_overflows\":1,") != std::string::npos);
+    CHECK(data.find("\"event_buffer_overflows\":0,") != std::string::npos);
+    CHECK(data.find("\"rejected_threads\":1,") != std::string::npos);
+    CHECK(data.find("\"suggested\":{\"max_threads\":2,\"max_functions\":4,") != std::string::npos);
     for (auto label : {"discarded", "no lane", "over capacity"})
         CHECK(data.find(label) == std::string::npos);
 
@@ -136,6 +140,8 @@ int main() {
     CHECK(fresh.find("\"dropped\":0,") != std::string::npos);
     CHECK(fresh.find("\"name\":\"fresh\"") != std::string::npos);
     CHECK(fresh.find("\"name\":\"work\"") == std::string::npos);
+    CHECK(fresh.find("\"function_table_overflows\":0,") != std::string::npos);
+    CHECK(fresh.find("\"rejected_threads\":0,") != std::string::npos);
     // Event loss does not truncate the aggregate or the active call stack.
     CHECK(recorder::start());
     for (int i = 0; i < 2; ++i) {
@@ -152,6 +158,16 @@ int main() {
     CHECK(nested.find("\"corrected_durations_ns\":[") != std::string::npos);
     CHECK(nested.find("\"percentiles_exact\":false") != std::string::npos);
     CHECK(nested.find("\"percentiles_exact\":true") != std::string::npos);
+
+    CHECK(nested.find("\"event_buffer_overflows\":6,") != std::string::npos);
+    CHECK(nested.find("\"function_table_overflows\":0,") != std::string::npos);
+    CHECK(nested.find("\"events_used\":16,\"functions_used\":2,\"peak_depth\":2,") !=
+          std::string::npos);
+    auto larger = config;
+    larger.events_per_thread = 22;
+    const auto bytes_needed = std::to_string(lat::estimate_storage(larger).total_bytes);
+    CHECK(nested.find("\"events_per_thread\":22,\"storage_bytes\":" + bytes_needed) !=
+          std::string::npos);
 
     // 990 equal jitter samples followed by ten larger ones. The p99 values
     // straddle a bucket boundary, then share one bucket despite a 12% change.

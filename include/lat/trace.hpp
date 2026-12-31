@@ -16,7 +16,8 @@ struct Config {
     std::size_t max_stack_depth = 64;
     std::size_t events_per_thread = 8192;
     std::size_t memory_limit = 16 * 1024 * 1024;
-    std::size_t label_bytes = 0;  // One shared pool per recorder, including NUL terminators.
+    std::size_t label_bytes = 0;         // One shared pool per recorder, including NUL terminators.
+    std::size_t max_counter_scopes = 8;  // Distinct timed counter series per thread.
 };
 
 struct StorageEstimate {
@@ -80,7 +81,8 @@ enum class Kind : unsigned char {
     release,
     lock,
     sample,
-    counter
+    counter,
+    counter_scope
 };
 struct Token {
     std::uint64_t epoch;
@@ -128,6 +130,7 @@ public:
 /// alive until all scopes have closed and all workers have joined. Automatic
 /// instrumentation and LAT_SCOPE still target the default profiler.
 class Session {
+    friend class CounterScope;
     std::unique_ptr<recording::Recorder> recorder_;
 
 public:

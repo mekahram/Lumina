@@ -33,7 +33,19 @@ struct Durations {
     std::uint64_t corrected = 0, raw = 0;
 };
 
+struct CounterTotals {
+    std::uint64_t count = 0, windows = 0, unavailable = 0;
+    std::uint64_t enabled_ns = 0, running_ns = 0;
+};
+
+struct CounterSummary {
+    CounterTotals counters[4]{};
+    std::uint64_t paired_cycles = 0, paired_instructions = 0, paired_windows = 0;
+};
+
 struct Slot {
+    CounterSummary* hardware = nullptr;
+    std::uint64_t enabled_ns = 0, running_ns = 0;
     const char* name = nullptr;
     const void* fn = nullptr;
     Kind kind{};
@@ -81,8 +93,12 @@ struct alignas(64) Lane {
     Event* events = nullptr;
     Frame* stack = nullptr;
     std::size_t depth = 0, used = 0, functions = 0;
-    std::uint64_t epoch = 0, dropped = 0, overflow = 0, migrations = 0;
+    std::uint64_t epoch = 0, event_overflows = 0, function_overflows = 0;
+    std::uint64_t overflow = 0, migrations = 0;
+    std::size_t peak_depth = 0;
     Resolver resolver = nullptr;
+    CounterSummary* summaries = nullptr;
+    std::size_t counter_series = 0;
 };
 struct Recorder {
     // Odd epochs record. Each transition invalidates open spans.
@@ -118,8 +134,9 @@ struct Recorder {
     std::unique_ptr<Frame[]> frames;
     std::unique_ptr<IndexEntry[]> index;
     std::unique_ptr<Slot[]> slots;
+    std::unique_ptr<CounterSummary[]> summaries;
     std::unique_ptr<Event[]> events;
-    std::atomic<std::size_t> claimed{0}, rejected{0};
+    std::atomic<std::size_t> claimed{0}, rejected{0}, failed_registrations{0};
 };
 
 bool write_capture(const Recorder& recorder, const std::string& path);
