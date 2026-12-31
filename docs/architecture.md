@@ -7,11 +7,11 @@
 ## 1. Temel Sıcak Yol (Hot Path) Kuralları
 
 Ölçüm kodunun kendisi ölçtüğü işi bozmamalıdır:
-1. **Ham tick kaydı:** Ölçüm döngüsü içinde `double` / bölme / `ns` dönüşümü yapılmaz; ham CPU sayaç farkı (`ticks_t`) kaydedilir, `ns` dönüşümü yalnızca raporlama anında yapılır.
-2. **Sıcak yolda sıfır `new`:** `Histogram<S>` ve `TimeSeries<S>` belleklerini ölçümden önce sabit boyutta ayırır.
+1. **Ham tick kaydı.** Oturum kaydedicisi tamponda sakladığı olayların sürelerini tick olarak tutar. Dışa aktarırken nanosaniyeye çevirir. Tampon dolunca sonraki çağrıları doğrudan özetlere ekler. Bu durumda kayıt sırasında da dönüşüm yapılır.
+2. **Bellek ayırma.** `Histogram<S>`, `TimeSeries<S>` ve oturum tamponları ölçümden önce hazırlanır. Klasik Mod A ve B ihtiyaç duydukça bellek ayırabilir.
 3. **İş parçacığı başına kayıt.** Klasik Mod A, çalışan çıkarken histogramları ortak toplamda birleştirir. Klasik Mod B, biten çalışanın çağrı yığınını sıfırlar ve birikmiş histogramları ile çağrı yollarını koruyarak alanı yeniden kullanır. Her alan en fazla 4096 fonksiyon ve 4096 ayrı yol tutar. Sınırlı oturum kaydedicisi çalışan alanlarını yeni bir `initialize()` çağrısına kadar korur.
 4. **Karamsar (conservative) raporlama:**
-   - Yüzdelikler kovanın **üst sınırını** (`highest_of`) döner; gecikme asla olduğundan iyi gösterilmez.
+   - Histogram tabanlı yüzdelikler gözlenen maksimumla sınırlı kova üst sınırını kullanır. Tam saklanan oturum serilerinde sıralı örneklerden kesin yüzdelikler hesaplanır.
    - Saat vergisi düzeltmesinde `p50` değil **`min`** çıkarılır; vergi altında kalan örnekler sıfıra kırpılır. Profil toplamında bu örnekler diğer çağrıların süresinden düşülmez. Vergi 256 tick veya üzerindeyse ve minimum ölçümü aşıyorsa, ham örnekler tek tek saklanmadığından toplam ve ortalama için kova üst sınırları kullanılır. Bu sınırlar gözlenen maksimumu aşmaz.
 
 ---
@@ -59,6 +59,23 @@
 - **Mod B (`-finstrument-functions` / `lat::instrument`):**
   - Derleyicinin giriş ve çıkış kancası eklediği çağrıları izler. `LAT_FLAMEGRAPH=stacks.folded` ile çağrı yollarını kaydeder.
   - Darboğaz adaylarını Mod B ile bulup hassas ölçümü Mod A ile yapabilirsin.
+
+### Kayıt maliyetini ölçme
+
+Klasik Mod B, her fonksiyon ve çalışan için ham ve düzeltilmiş süreleri ayrı tutar. Her histogram 128 sayaçlık sayfalar kullanır. Bir aralığa ilk örnek geldiğinde 1 KiB ayrılır. Çok geniş dağılımlarda 58 sayfanın tümü kullanılabilir. Sayfa tablosu ve ayırıcı maliyeti de vardır. `instrument_storage().storage_bytes` ayrılmış sayfaları ve tabloları kapsar. Ayırıcı ek yükünü ve rapor oluştururken kullanılan geçici belleği kapsamaz. Dışa aktarırken görünür fonksiyonlar için tam histogramlar oluşturulur.
+
+Oturum kaydında her çalışanın ayrı bir indeksi vardır. Aynı kovaya düşen anahtarlar bir zincir oluşturur. Adres, tür ve bütçe eşitliği ayrıca denetlenir. Tablo dolunca yeni etiket araması yalnızca ilgili zinciri gezer. Tüm anahtarlar aynı kovaya düşerse en fazla `max_functions` kayıt incelenir.
+
+Linux üzerinde aşağıdaki deneyi iki sürüm için aynı `tests/recorder_probe.cpp` ile çalıştır. Eski sürümde `root` değişkenine o kaynak ağacının yolunu ver. Gerçek zamanlı kayıt için derlemeye `-DLAT_REALTIME_SAFE` ekle. Bu seçenek klasik Mod B ölçümünü atlar.
+
+```sh
+root=.
+g++ -std=c++17 -O3 -pthread -I"$root/include" -DLAT_HAS_TRACE -DLAT_INLINE_HOOKS \
+  tests/recorder_probe.cpp "$root"/src/*.cpp -ldl -o recorder_probe
+./recorder_probe
+```
+
+`classic-warm` 1.000 farklı adres üzerinde ısınma sonrası kanca maliyetini ölçer. `retained` tek etiketi, `128-labels` ise 128 etiketi dönüşümlü kullanır. `saturated-miss` dolu fonksiyon tablosunda yeni etiketleri dener. `saturated-hit` dolu olay tamponunda bilinen etiketi ölçer. Sonuçlar çağrı başına ortalama maliyettir. Aynı çekirdekte birkaç tekrarı karşılaştır.
 
 ### İç içe çağrılar
 

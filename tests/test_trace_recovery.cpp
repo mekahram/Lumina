@@ -20,7 +20,7 @@ namespace rec = lat::profiler;
 namespace hooks = lat::profiler::detail;
 
 // Only inject failures during single-threaded initialization. A lane has
-// extended alignment, the other three arrays have ordinary alignment.
+// extended alignment, the other four arrays have ordinary alignment.
 static int fail_at = 0;
 static bool fail_next() {
     return fail_at && --fail_at == 0;
@@ -75,7 +75,7 @@ int main() {
     rec::stop();
     const auto before = capture();
     const auto bytes = rec::storage_bytes();
-    for (int i = 1; i <= 4; ++i) {
+    for (int i = 1; i <= 5; ++i) {
         fail_at = i;
         CHECK(!lat::initialize({2, 8, 4, 64}));
         CHECK(!fail_at && lat::last_error() == lat::ErrorCode::AllocationFailed);

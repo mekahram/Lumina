@@ -1,6 +1,7 @@
 // State transitions and capacity failures must leave the recorder usable.
 #include <lat/trace.hpp>
 #include <lat/metrics.hpp>
+#include <lat/counters.hpp>
 #include <cstdio>
 #include <fstream>
 #include <limits>
@@ -157,6 +158,53 @@ int main() {
         CHECK(exact.find("\"p99_ns\":" + std::to_string(jitter) + ",") != std::string::npos);
         CHECK(exact.find("\"p999_ns\":2000") != std::string::npos);
     }
+    // Exercise every link at a non-power-of-two capacity.
+    // Force identical hash inputs for different labels using the pointer delta.
+    CHECK(lat::initialize({1, 3, 1, 16}) && recorder::start());
+    static char labels[3][16] = {"first", "second", "third"};
+    for (int i = 0; i < 3; ++i) {
+        for (auto& label : labels) {
+            const auto key = reinterpret_cast<std::uintptr_t>(label);
+            const auto base = reinterpret_cast<std::uintptr_t>(labels[0]);
+            recorder::Scope collision(label, std::chrono::nanoseconds(key ^ base));
+        }
+        LAT_TRACE_SCOPE("full");
+    }
+    recorder::stop();
+    CHECK(recorder::save("trace-limits.json"));
+    const auto collisions = read_capture();
+    CHECK(collisions.find("\"dropped\":3,") != std::string::npos);
+    for (auto& label : labels) {
+        const auto at = collisions.find(std::string("\"name\":\"") + label + "\"");
+        CHECK(at != std::string::npos);
+        CHECK(collisions.find("\"calls\":3,", at) < collisions.find('}', at));
+    }
+
+    // A paused export must not consume retained samples or double count them
+    // when new values arrive after saturation.
+    CHECK(lat::initialize({1, 2, 1, 2}) && recorder::start());
+    lat::PeriodicMonitor period("period", std::chrono::nanoseconds(100));
+    period.tick_at(0);
+    period.tick_at(90);
+    static const char cycles[] = "cycles";
+    lat::CounterValue{7, 0, 0, true}.record(cycles);
+    recorder::pause();
+    CHECK(recorder::save("trace-limits.json"));
+    const auto partial = read_capture();
+    CHECK(recorder::save("trace-limits.json") && read_capture() == partial);
+    recorder::resume();
+    period.tick_at(200);
+    period.tick_at(320);
+    lat::CounterValue{11, 0, 0, true}.record(cycles);
+    recorder::stop();
+    CHECK(recorder::save("trace-limits.json"));
+    const auto combined = read_capture();
+    CHECK(combined.find("\"dropped\":2,") != std::string::npos);
+    CHECK(combined.find("\"violations\":1,\"value\":210,\"calls\":2,\"total_ns\":30,") !=
+          std::string::npos);
+    CHECK(combined.find("\"value\":18,\"calls\":2,\"total_ns\":0,") != std::string::npos);
+    CHECK(combined.find("\"interval_min_ns\":90,\"interval_max_ns\":120") != std::string::npos);
+    CHECK(recorder::save("trace-limits.json") && read_capture() == combined);
     std::remove("trace-limits.json");
     return 0;
 }

@@ -12,6 +12,7 @@
 #include <lat/profile_report.hpp>
 #include <lat/export.hpp>
 
+#include "paged_histogram.hpp"
 #include "symbols.hpp"
 using lat::symbols::filtered_name;
 
@@ -46,9 +47,20 @@ struct Frame {
     std::uint64_t path_hash;  // Hash of the path from the root.
 };
 
+struct FunctionSamples {
+    lat::detail::PagedHistogram corrected, raw;
+    lat::detail::TimingTotals totals;
+
+    void record(const lat::detail::NestedTiming& frame, lat::detail::DurationSample sample) {
+        corrected.record(sample.corrected);
+        raw.record(sample.raw);
+        totals.add(frame, sample);
+    }
+};
+
 struct FnSlot {
     void* fn = nullptr;
-    std::unique_ptr<lat::detail::ClassicSamples> hist;
+    std::unique_ptr<FunctionSamples> hist;
 };
 
 struct StackSlot {
@@ -142,14 +154,14 @@ LAT_NO_INSTR ThreadState* state() {
 }
 
 // Open addressing keeps repeated lookups local to the worker.
-LAT_NO_INSTR lat::detail::ClassicSamples* lookup(ThreadState* s, void* fn) {
+LAT_NO_INSTR FunctionSamples* lookup(ThreadState* s, void* fn) {
     auto key = reinterpret_cast<std::uintptr_t>(fn);
     std::size_t i = static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ULL) >> (64 - kTableBits));
     for (std::size_t probe = 0; probe < kTableSize; ++probe, i = (i + 1) & (kTableSize - 1)) {
         FnSlot& slot = s->table[i];
         if (slot.fn == fn) return slot.hist.get();
         if (slot.fn == nullptr) {
-            slot.hist = std::make_unique<lat::detail::ClassicSamples>();
+            slot.hist = std::make_unique<FunctionSamples>();
             slot.fn = fn;
             return slot.hist.get();
         }
@@ -312,8 +324,11 @@ LAT_NO_INSTR StorageStats instrument_storage() {
         for (auto* s : g.threads) {
             stats.active_threads += s->active;
             stats.storage_bytes += sizeof(*s);
-            for (const auto& f : s->table)
-                if (f.hist) stats.storage_bytes += sizeof(*f.hist);
+            for (const auto& f : s->table) {
+                if (!f.hist) continue;
+                stats.storage_bytes += sizeof(*f.hist) + f.hist->corrected.page_bytes();
+                stats.storage_bytes += f.hist->raw.page_bytes();
+            }
             for (const auto& path : s->stacks)
                 stats.storage_bytes += path.depth * sizeof(void*);
         }
@@ -365,20 +380,6 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
     double tax_ns = conv.to_ns(ov.correct(tax_hist->percentile(50)));
 
     std::lock_guard<std::mutex> lk(g.mu);
-    std::unordered_map<void*, std::unique_ptr<detail::ClassicSamples>> merged;
-    std::uint64_t dropped = 0;
-    std::uint64_t dropped_stacks = 0;
-    for (ThreadState* s : g.threads) {
-        dropped += s->dropped;
-        dropped_stacks += s->dropped_stacks;
-        for (auto& slot : s->table) {
-            if (!slot.fn) continue;
-            auto& m = merged[slot.fn];
-            if (!m) m = std::make_unique<detail::ClassicSamples>();
-            m->merge(*slot.hist);
-        }
-    }
-
     // Resolve and demangle each address once per report.
     std::unordered_map<void*, std::string> sym_cache;
     auto resolve = [&](void* fn) -> const std::string& {
@@ -389,10 +390,28 @@ LAT_NO_INSTR void instrument_report(std::FILE* out) {
         return it->second;
     };
 
+    // Merge directly into the final report. Filtered symbols need no dense copy.
+    std::unordered_map<void*, std::size_t> indices;
     std::vector<ProfileEntry> entries;
-    for (auto& [fn, h] : merged) {
-        const auto& name = resolve(fn);
-        if (!name.empty()) entries.push_back(h->entry(name));
+    std::uint64_t dropped = 0, dropped_stacks = 0;
+    for (ThreadState* s : g.threads) {
+        dropped += s->dropped;
+        dropped_stacks += s->dropped_stacks;
+        for (const auto& slot : s->table) {
+            if (!slot.fn) continue;
+            const auto& name = resolve(slot.fn);
+            if (name.empty()) continue;
+            auto [it, inserted] = indices.emplace(slot.fn, entries.size());
+            if (inserted) {
+                auto hist = std::make_unique<Histogram<>>();
+                auto raw = std::make_unique<Histogram<>>();
+                entries.push_back({name, std::move(hist), {}, std::move(raw)});
+            }
+            auto& entry = entries[it->second];
+            slot.hist->corrected.merge_into(*entry.hist);
+            slot.hist->raw.merge_into(*entry.raw);
+            entry.timing.merge(slot.hist->totals);
+        }
     }
 
     std::fprintf(out, "\n== lat profil (-finstrument-functions) | saat: %s, %.3f GHz ==\n",
