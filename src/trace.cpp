@@ -222,7 +222,7 @@ Token enter_frame(Recorder& r, Lane* lane, std::uint64_t current, ticks_t outer,
     return {current, depth, &f, f.sequence};
 }
 
-Slot* leave_frame(Recorder& r, Lane* lane, Token token, std::uint64_t value) noexcept {
+Slot* leave_frame(Recorder& r, Lane* lane, const Token& token, std::uint64_t value) noexcept {
     if (!token.epoch || token.epoch != r.epoch.load(std::memory_order_acquire)) return nullptr;
     if (!lane || lane->epoch != token.epoch || lane->depth <= token.depth) return nullptr;
     if (token.depth >= r.config.max_stack_depth) return nullptr;
@@ -525,7 +525,7 @@ Scope::Scope(const char* name, std::chrono::nanoseconds budget) noexcept
 Scope::Scope(Label label, std::chrono::nanoseconds budget) noexcept
     : Scope(recorder.resolve(label), budget) {}
 Scope::~Scope() {
-    detail::leave(token_);
+    if (token_.epoch) detail::leave(token_);
 }
 detail::MetricSpan::MetricSpan(const char* name, Kind kind) noexcept
     : token(enter(name, 0, kind)) {}
