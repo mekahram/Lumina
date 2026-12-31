@@ -215,12 +215,16 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
         lane->epoch = current;
         lane->depth = 0;
     }
-    const auto depth = lane->depth++;
+    const auto depth = lane->depth;
     if (depth >= recorder.config.max_stack_depth) {
         ++lane->overflow;
-        return {current, depth};
+        // Only compiler hooks need to balance exits without a stored frame.
+        if (fn) ++lane->depth;
+        return {};
     }
+    ++lane->depth;
     auto& f = lane->stack[depth];
+    ++f.sequence;
     auto slot = find_slot(*lane, name, fn, kind, budget);
     f.timing = {outer};
     f.fn = fn;
@@ -234,18 +238,20 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
     }
     const auto cpu = current_cpu();
     f.event = {Clock::start(), 0, 0, 0, slot, depth, cpu, -1};
-    return {current, depth};
+    return {current, depth, &f, f.sequence};
 }
 
 void leave(Token token, std::uint64_t value) noexcept {
     if (!token.epoch || token.epoch != epoch.load(std::memory_order_acquire)) return;
     auto* lane = local;
     if (!lane || lane->epoch != token.epoch || lane->depth <= token.depth) return;
+    if (token.depth >= recorder.config.max_stack_depth) return;
+    auto& frame = lane->stack[token.depth];
+    // A skipped scope can outlive its slot. Check ownership before popping anything.
+    if (token.frame != &frame || token.sequence != frame.sequence) return;
     // A manual RAII span can also close across missing compiler exits.
     // Skipped events retain end == 0 and are reported as incomplete.
     lane->depth = token.depth;
-    if (token.depth >= recorder.config.max_stack_depth) return;
-    auto& frame = lane->stack[token.depth];
     auto& event = frame.event;
     using lat::detail::NestedTiming;
     event.end = Clock::stop();
@@ -313,23 +319,23 @@ bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark,
         auto t = enter(nullptr, 0, Kind::function, fn, outer_start);
         if (t.epoch) {
             local->resolver = resolver;
-            if (t.depth < recorder.config.max_stack_depth) {
-                auto& frame = local->stack[t.depth];
-                frame.stack_mark = mark;
-            }
+            local->stack[t.depth].stack_mark = mark;
         }
     } else if (local && local_generation == generation && local->epoch == epoch.load() &&
                local->depth) {
         auto d = local->depth - 1;
-        if (d < recorder.config.max_stack_depth) {
-            // Clang may omit exit hooks on exception paths. Recover at the
-            // nearest matching caller without crossing a live manual scope.
-            while (local->stack[d].fn != fn) {
-                if (!local->stack[d].fn || !d) return true;
-                --d;
-            }
+        if (d >= recorder.config.max_stack_depth) {
+            --local->depth;
+            return true;
         }
-        leave({local->epoch, d});
+        // Clang may omit exit hooks on exception paths. Recover at the
+        // nearest matching caller without crossing a live manual scope.
+        while (local->stack[d].fn != fn) {
+            if (!local->stack[d].fn || !d) return true;
+            --d;
+        }
+        auto& frame = local->stack[d];
+        leave({local->epoch, d, &frame, frame.sequence});
     }
     return true;
 }

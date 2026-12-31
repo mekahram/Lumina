@@ -114,6 +114,8 @@ function session(){
   }
   doc.events.forEach(([tid,id,start,dur,depth,cpu,end,value],i)=>{
     const e={tid,slot:slots.get(tid+":"+id),start,dur,depth,cpu,end,value,own:doc.own[i],parent:events[doc.parents[i]],children:[]};
+    const budgetDuration=doc.corrected_durations_ns?.[i] ?? dur;
+    e.late=e.slot.kind!=="period"&&e.slot.budget_ns>0&&budgetDuration>e.slot.budget_ns;
     if(e.parent)e.parent.children.push(e);cpuSet.add(cpu);events.push(e);
   });
   const thread=select("Thread",[["","All threads"],...doc.threads.map(t=>[t.id,t.label])]);
@@ -152,7 +154,7 @@ function session(){
         const x=Math.max(0,(e.start-lo)*w/Math.max(1,hi-lo)),y=e.depth*24;
         const width=Math.max(1,Math.min(w,(e.start+e.dur-lo)*w/Math.max(1,hi-lo))-x-1);
         ctx.globalAlpha=matches(e.slot.name)?1:.22;
-        ctx.fillStyle=e.slot.kind!=="period"&&e.slot.budget_ns&&e.dur>e.slot.budget_ns?"#c2324c":["#215eb5","#415a80","#23738a"][e.depth%3];
+        ctx.fillStyle=e.late?"#c2324c":["#215eb5","#415a80","#23738a"][e.depth%3];
         ctx.fillRect(x,y,width,22);
         if(width>42){ctx.fillStyle="white";ctx.fillText(e.slot.name.slice(0,Math.floor((width-8)/7)),x+4,y+15,width-8)}
         boxes.push({x,y,width,e});
@@ -214,6 +216,8 @@ function session(){
     card(grid,"CPU changes",count(sum("migrations")));card(grid,"Recording issues",count(lost),lost>0);
     const q=el(body,"p","Clock "+doc.clock+"  ·  tick "+ns(doc.resolution_ns)+"  ·  minimum read pair "+ns(doc.overhead_ns));
     if(lost)el(body,"p","Partial capture · "+sum("dropped")+" dropped · "+sum("overflow")+" stack overflows · "+sum("incomplete")+" unfinished · "+doc.rejected+" registration rejections. Rankings and stacks cover retained events only.","warn");
+    if(entries.some(e=>e.percentiles_exact===false))
+      el(body,"p","Incomplete series use histogram estimates for percentiles. Maximum relative error: "+(100*doc.histogram_max_relative_error)+"%.","warn");
     const near=entries.filter(e=>e.p50_ns<=2*Math.max(doc.resolution_ns,doc.overhead_ns)).length;
     const few=entries.filter(e=>e.calls<10000).length;
     if(few||near)el(body,"p","Quality · "+few+" series below 10,000 calls for p99.99 · "+near+" medians close to clock precision or cost.");

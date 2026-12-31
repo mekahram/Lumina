@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <new>
+#include <optional>
 #include <sstream>
 #include <thread>
 
@@ -131,5 +132,36 @@ int main() {
     CHECK(!rec::save("/dev/full") && lat::last_error() == lat::ErrorCode::IoError);
     CHECK(capture() == bounded);
 #endif
+    // Reuse both depths after closing an outer scope out of order. The stale
+    // destructor must not finish the replacement or steal its next child.
+    CHECK(lat::initialize({2, 8, 3, 32}) && rec::start());
+    std::optional<rec::Scope> outer, stale;
+    outer.emplace("outer");
+    stale.emplace("stale");
+    outer.reset();
+    {
+        rec::Scope next("next");
+        rec::Scope replacement("replacement");
+        stale.reset();
+        LAT_TRACE_SCOPE("marker");
+    }
+    rec::stop();
+    const auto reused = capture();
+    CHECK(reused.find("\"incomplete\":1,") != std::string::npos);
+    CHECK(reused.find("\"child_calls\":1,\"descendant_calls\":2,") != std::string::npos);
+
+    // Both lanes have the same epoch, depth and first frame sequence.
+    CHECK(lat::initialize({2, 4, 2, 16}) && rec::start());
+    const auto other = hooks::enter("main", 0, hooks::Kind::scope);
+    std::thread registered([other] {
+        CHECK(lat::set_thread_name("registered"));
+        rec::Scope owner("owner");
+        hooks::leave(other);
+        LAT_TRACE_SCOPE("nested");
+    });
+    registered.join();
+    hooks::leave(other);
+    rec::stop();
+    CHECK(capture().find("\"child_calls\":1,\"descendant_calls\":1,") != std::string::npos);
     std::remove("trace-recovery.json");
 }

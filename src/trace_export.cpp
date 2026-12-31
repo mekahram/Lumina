@@ -1,7 +1,9 @@
 #include "trace_internal.hpp"
 #include <lat/export.hpp>
+#include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 namespace lat::recording {
 namespace {
@@ -15,6 +17,25 @@ std::string quote(const std::string& name) {
 std::uint64_t ns(const Recorder& recorder, ticks_t ticks) {
     return static_cast<std::uint64_t>(recorder.clock.to_ns(ticks));
 }
+
+// Export only. Never substitute the retained prefix for a longer distribution.
+struct Samples {
+    std::vector<std::uint64_t> corrected, raw;
+};
+
+void write_percentiles(std::ostream& out, const TraceHistogram& hist,
+                       std::vector<std::uint64_t>& values) {
+    const auto n = values.size();
+    if (n == hist.count() && n) {
+        std::sort(values.begin(), values.end());
+        // Nearest ranks: ceil(n * (1 - 1/k)) == n - floor(n/k).
+        out << ",\"p50_ns\":" << values[n - n / 2 - 1] << ",\"p99_ns\":" << values[n - n / 100 - 1]
+            << ",\"p999_ns\":" << values[n - n / 1000 - 1];
+    } else {
+        out << ",\"p50_ns\":" << hist.percentile(50) << ",\"p99_ns\":" << hist.percentile(99)
+            << ",\"p999_ns\":" << hist.percentile(99.9);
+    }
+}
 }  // namespace
 
 bool write_capture(const Recorder& recorder, const std::string& path) {
@@ -26,6 +47,7 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
     meta << "{\"mode\":\"trace\",\"version\":1,\"clock\":" << quote(Clock::name)
          << ",\"resolution_ns\":" << r.clock.to_ns(1.0)
          << ",\"overhead_ns\":" << r.clock.to_ns(r.clock_cost) << ",\"storage_bytes\":" << r.bytes
+         << ",\"histogram_max_relative_error\":" << TraceHistogram::kMaxRelativeError
          << ",\"rejected\":" << r.rejected.load() << ",\"threads\":[";
     const char* kinds[] = {"scope",   "function", "period", "allocation",
                            "release", "lock",     "sample", "counter"};
@@ -34,8 +56,24 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
         auto& lane = r.lanes[i];
         if (i) meta << ',';
         std::size_t unfinished = 0;
-        for (std::size_t j = 0; j < lane.used; ++j)
-            unfinished += lane.events[j].end == 0;
+        std::vector<Samples> samples(r.config.max_functions);
+        for (std::size_t j = 0; j < lane.used; ++j) {
+            const auto& e = lane.events[j];
+            if (!e.end) {
+                ++unfinished;
+                continue;
+            }
+            const auto& slot = lane.slots[e.slot];
+            auto& values = samples[e.slot];
+            if (slot.kind == Kind::period) {
+                const auto target = slot.budget;
+                const auto jitter = e.value > target ? e.value - target : target - e.value;
+                values.corrected.push_back(jitter);
+            } else if (slot.kind != Kind::counter) {
+                values.corrected.push_back(ns(r, e.corrected));
+                values.raw.push_back(ns(r, e.end > e.start ? e.end - e.start : 0));
+            }
+        }
         meta << "{\"id\":" << i << ",\"name\":" << quote(lane.name)
              << ",\"dropped\":" << lane.dropped << ",\"overflow\":" << lane.overflow
              << ",\"incomplete\":" << unfinished << ",\"migrations\":" << lane.migrations
@@ -55,9 +93,13 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
                  << ",\"budget_ns\":" << s.budget << ",\"violations\":" << s.violations
                  << ",\"value\":" << s.sum << ",\"calls\":" << h.count()
                  << ",\"total_ns\":" << h.total() << ",\"min_ns\":" << h.min()
-                 << ",\"p50_ns\":" << h.percentile(50) << ",\"p99_ns\":" << h.percentile(99)
                  << ",\"max_ns\":" << h.max();
-            meta << ",\"p999_ns\":" << h.percentile(99.9);
+            auto& values = samples[j];
+            if (s.kind != Kind::counter) {
+                meta << ",\"percentiles_exact\":"
+                     << (values.corrected.size() == h.count() ? "true" : "false");
+            }
+            write_percentiles(meta, h, values.corrected);
             if (s.raw.count()) {
                 const auto& raw = s.raw;
                 const auto cost = raw.total() - h.total();
@@ -67,9 +109,9 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
                      << ",\"overhead_ratio\":" << (raw.total() ? double(cost) / raw.total() : 0.)
                      << ",\"self_ns\":" << s.timing.self << ",\"raw\":{\"total_ns\":" << raw.total()
                      << ",\"self_ns\":" << s.timing.raw_self << ",\"min_ns\":" << raw.min()
-                     << ",\"p50_ns\":" << raw.percentile(50) << ",\"p99_ns\":" << raw.percentile(99)
-                     << ",\"p999_ns\":" << raw.percentile(99.9) << ",\"max_ns\":" << raw.max()
-                     << '}';
+                     << ",\"max_ns\":" << raw.max();
+                write_percentiles(meta, raw, values.raw);
+                meta << '}';
             }
             if (s.kind == Kind::period)
                 meta << ",\"interval_min_ns\":" << s.interval_min

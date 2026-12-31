@@ -1,5 +1,6 @@
 // State transitions and capacity failures must leave the recorder usable.
 #include <lat/trace.hpp>
+#include <lat/metrics.hpp>
 #include <cstdio>
 #include <fstream>
 #include <limits>
@@ -134,6 +135,28 @@ int main() {
     CHECK(nested.find("\"dropped\":6,") != std::string::npos);
     CHECK(nested.find("\"child_calls\":20,\"descendant_calls\":20,") != std::string::npos);
     CHECK(nested.find("\"corrected_durations_ns\":[") != std::string::npos);
+    CHECK(nested.find("\"percentiles_exact\":false") != std::string::npos);
+    CHECK(nested.find("\"percentiles_exact\":true") != std::string::npos);
+
+    // 990 equal jitter samples followed by ten larger ones. The p99 values
+    // straddle a bucket boundary, then share one bucket despite a 12% change.
+    CHECK(lat::initialize({1, 1, 1, 1000}));
+    for (int jitter : {1023, 1024, 1151}) {
+        CHECK(recorder::start());
+        lat::PeriodicMonitor loop("tick", std::chrono::nanoseconds(5000));
+        std::uint64_t t = 0;
+        loop.tick_at(t);
+        for (int i = 0; i < 1000; ++i) {
+            t += 5000 - (i < 990 ? jitter : 2000);
+            loop.tick_at(t);
+        }
+        recorder::stop();
+        CHECK(recorder::save("trace-limits.json"));
+        const auto exact = read_capture();
+        CHECK(exact.find("\"percentiles_exact\":true") != std::string::npos);
+        CHECK(exact.find("\"p99_ns\":" + std::to_string(jitter) + ",") != std::string::npos);
+        CHECK(exact.find("\"p999_ns\":2000") != std::string::npos);
+    }
     std::remove("trace-limits.json");
     return 0;
 }
