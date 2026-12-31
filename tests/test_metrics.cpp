@@ -83,9 +83,8 @@ int main() {
     if (!value.valid || value.count != 100 || cycles.stop().valid) return 1;
     value.record("cycles");
     lat::CounterValue{3, 100, 80, true}.record("partial");
-    {
-        lat::CounterScope scope("timed", {lat::Counter::cycles, lat::Counter::instructions}, bsp);
-    }
+    using lat::Counter;
+    { lat::CounterScope scope("timed", {Counter::cycles, Counter::instructions}, bsp); }
     lat::HardwareCounter native(lat::Counter::cycles);
     const bool supported = native.start();
     for (volatile int i = 0; i < 10000; ++i) {
@@ -144,7 +143,6 @@ int main() {
         s.str().find("\"ipc_windows\":1,\"ipc\":1") == std::string::npos)
         return 1;
 
-    using lat::Counter;
     const auto events = {Counter::cycles, Counter::instructions, Counter::cycles,
                          Counter::cache_misses, Counter::branch_misses};
     lat::Session session({1, 2, 2, 1});
@@ -164,12 +162,16 @@ int main() {
         std::ostringstream bytes;
         bytes << capture.rdbuf();
         const auto text = bytes.str();
-        for (auto field : {"\"kind\":\"counter_scope\"", "\"event_buffer_overflows\":1,",
-                           "\"cycles\":{\"windows\":2,\"unavailable\":0,\"count\":200}",
-                           "\"instructions\":{\"windows\":1,\"unavailable\":1,\"count\":200}",
-                           "\"cache_misses\":{\"windows\":2,\"unavailable\":0,\"count\":600}",
-                           "\"branch_misses\":{\"windows\":0,\"unavailable\":2}",
-                           "\"ipc_windows\":1,\"ipc\":2"})
+        const char* expected[] = {
+            "\"kind\":\"counter_scope\"",
+            "\"event_buffer_overflows\":1,",
+            "\"cycles\":{\"windows\":2,\"unavailable\":0,\"count\":200}",
+            "\"instructions\":{\"windows\":1,\"unavailable\":1,\"count\":200}",
+            "\"cache_misses\":{\"windows\":2,\"unavailable\":0,\"count\":600}",
+            "\"branch_misses\":{\"windows\":0,\"unavailable\":2}",
+            "\"ipc_windows\":1,\"ipc\":2",
+        };
+        for (auto field : expected)
             if (text.find(field) == std::string::npos) return 1;
     }
     session.resume();

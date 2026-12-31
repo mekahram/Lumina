@@ -125,16 +125,14 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
         const auto reserved = std::min(lane.counter_series, c.max_counter_scopes);
         meta << "{\"id\":" << i << ",\"name\":" << quote(lane.name)
              << ",\"events_used\":" << lane.used << ",\"functions_used\":" << lane.functions
-             << ",\"peak_depth\":" << lane.peak_depth
-             << ",\"counter_scopes_used\":" << reserved
+             << ",\"peak_depth\":" << lane.peak_depth << ",\"counter_scopes_used\":" << reserved
              << ",\"counter_scope_overflows\":" << lane.counter_series - reserved
              << ",\"event_buffer_overflows\":" << lane.event_overflows
              << ",\"function_table_overflows\":" << lane.function_overflows
              << ",\"stack_overflows\":" << lane.overflow << ",\"incomplete_scopes\":" << unfinished
              << ",\"dropped\":" << lane.event_overflows + lane.function_overflows
-             << ",\"overflow\":" << lane.overflow
-             << ",\"incomplete\":" << unfinished << ",\"migrations\":" << lane.migrations
-             << ",\"entries\":[";
+             << ",\"overflow\":" << lane.overflow << ",\"incomplete\":" << unfinished
+             << ",\"migrations\":" << lane.migrations << ",\"entries\":[";
         bool first = true;
         for (std::size_t j = 0; j < lane.functions; ++j) {
             auto& s = *scratch;

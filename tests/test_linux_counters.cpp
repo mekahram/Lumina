@@ -31,8 +31,7 @@ extern "C" long __wrap_syscall(long number, ...) {
     CHECK(va_arg(args, int) == -1);
     CHECK(va_arg(args, int) == leader);
     va_end(args);
-    if (grouped)
-        expected = leader < 0 ? PERF_COUNT_HW_CPU_CYCLES : PERF_COUNT_HW_INSTRUCTIONS;
+    if (grouped) expected = leader < 0 ? PERF_COUNT_HW_CPU_CYCLES : PERF_COUNT_HW_INSTRUCTIONS;
     CHECK(attr->type == PERF_TYPE_HARDWARE && attr->config == expected);
     CHECK(attr->disabled && attr->exclude_kernel && attr->exclude_hv);
     CHECK(attr->read_format == (PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING));

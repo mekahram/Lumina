@@ -16,7 +16,7 @@ struct Config {
     std::size_t max_stack_depth = 64;
     std::size_t events_per_thread = 8192;
     std::size_t memory_limit = 16 * 1024 * 1024;
-    std::size_t label_bytes = 0;  // One shared pool per recorder, including NUL terminators.
+    std::size_t label_bytes = 0;         // One shared pool per recorder, including NUL terminators.
     std::size_t max_counter_scopes = 8;  // Distinct timed counter series per thread.
 };
 
