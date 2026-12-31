@@ -65,7 +65,9 @@ Mod B için `LAT_BUILD_INSTRUMENT=ON` ve `LAT_BUILD_TRACE=ON` ile derle. `lat_en
 
 Süreler için her fonksiyon yuvasında iki histogram, her olayda ek bir düzeltilmiş süre tutulur. Önceki sürüme göre bellek ihtiyacı artar. Özel bir `memory_limit` kullanıyorsan hedefte `initialize()` sonucunu ve `profiler::storage_bytes()` değerini kontrol et.
 
-**Timing → Corrected** kayıt maliyeti düşülmüş süreleri, **Raw** ham süreleri gösterir. Seçim sıralamaları, çağrı ağacını ve grafik ağırlıklarını değiştirir. Süre bütçeleri kayıt sırasında düzeltilmiş örneklerle değerlendirilir. Periyot sapması, donanım sayaçları ve zaman çizelgesi bu seçimden etkilenmez.
+**Timing → Corrected** kayıt maliyeti düşülmüş süreleri, **Raw** ham süreleri gösterir. Seçim sıralamaları, çağrı ağacını ve grafik ağırlıklarını değiştirir. Süre bütçeleri kayıt sırasında düzeltilmiş örneklerle değerlendirilir. Zaman çizelgesinde çubuğun konumu ve genişliği ham süreyi gösterir. Kırmızı renk her iki görünümde de düzeltilmiş sürenin bütçeyi aştığını belirtir. Düzeltilmiş süre içermeyen eski kayıtlarda renk ham süreye göre belirlenir. Periyot sapması, donanım sayaçları ve zaman çizelgesi bu seçimden etkilenmez.
+
+Her seri için tamamlanan tüm çağrıların olayları saklandıysa dışa aktarma sırasında p50, p99 ve p99.9 sıralı örneklerden hesaplanır (nearest rank). Ham süreler, düzeltilmiş süreler ve periyot sapmaları için bu kural geçerlidir. JSON ve LAT1 üstverisinde ilgili seri `percentiles_exact: true` taşır. Olay tamponu yetmezse tüm çağrıları kapsayan histogram kullanılır ve bu alan `false` olur. `histogram_max_relative_error` değeri 0,125 ise histogram kova üst sınırının göreli hatası en fazla %12,5'tir. Dışa aktarma, iş parçacığı başına saklanan olay sayısıyla orantılı geçici bellek kullanır.
 
 **Timeline** üzerinde bir çağrıyı seçerek zaman aralığını daralt. **10 longest captured calls** içindeki satırları açarak alt çağrıları gör. CPU filtresi giriş CPU'sunu kullanır. İşlemci kimliği bilinmiyorsa `—` görünür. Giriş ve çıkış CPU'su farklı olan çağrılar sayılır. Arada gidip gelen bir iş parçacığı tespit edilemeyebilir.
 
@@ -103,6 +105,15 @@ python3 tools/check_regression.py --baseline b1.json b2.json b3.json \
 ```
 
 Klasik profil, benchmark ve oturum kayıtları kabul edilir. Her seri için koşuların seçilen metriği üzerinden aritmetik ortalama, örnek standart sapması ve yaklaşık %95 Student t güven aralığı hesaplanır. Koşular bağımsız ve karşılaştırılabilir olmalı. Tek koşuda sapma ve aralık boştur. Karar sınırı referans ortalamasının %105'i artı 20 ns olur. Aralık karar eşiği olarak kullanılmaz. Eksik seri veya regresyon çıkış kodu 1 üretir. `--strict` adayda kayıt kaybı ya da bütçe ihlalini de hata kabul eder. Geçersiz girdi ve katı kontrol hataları kod 2 döndürür.
+
+Oturumlarda `p50` ve `p99` karşılaştırması, örnekleri eksik bir seri için kod 2 ile durur. Bu durumda `events_per_thread` değerini artırıp yeniden kaydet veya `mean` ya da `max` seç. Eski oturumlarda araç tam olay dizisinden yüzdelikleri yeniden hesaplar.
+
+Süre karşılaştırması donanım sayaçlarını atlar. Yalnızca sayaç içeren kayıtta bir süre metriği seçersen araç kod 2 döndürür. Her koşuda pencere başına ham sayaç ortalamasını (`value / calls`) karşılaştırmak için aynı iş yükünü ve eşdeğer ölçüm pencerelerini kullan. Sonuç alanları `mean_count`, `stddev_count`, `ci95_count` ve `threshold_count` olur. Bu modda `--tolerance-ns` kullanma.
+
+```sh
+python3 tools/check_regression.py --baseline before.lat --candidate after.lat \
+  --metric counter-mean --max-regression 5
+```
 
 Klasik Mod B JSON çıktısında `rejected` kayıt alanı bulamayan iş parçacıklarını, `dropped` kaydedilemeyen çağrıları, `dropped_stacks` tablo dolduğunda kaydedilemeyen çağrı yollarını sayar. Kalibrasyon kendi tablolarını kullanır. `--strict` adayda bu sayaçlardan biri sıfırdan büyükse karşılaştırmayı reddeder. Eski dosyalarda bulunmayan sayaçlardan kayıp tespit edilemez. Karşılaştırma grafiklerinde sıfıra bölme gerektiren oranlar `N/A` ile gösterilir. İki süre de sıfır olduğunda `Both 0 ns` yazılır.
 

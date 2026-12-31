@@ -54,6 +54,8 @@ enum class Kind : unsigned char {
 struct Token {
     std::uint64_t epoch;
     std::size_t depth;
+    const void* frame;
+    std::uint64_t sequence;
 };
 std::uint64_t capture_epoch() noexcept;
 Token enter(const char* name, std::uint64_t budget_ns, Kind kind, const void* fn = nullptr,

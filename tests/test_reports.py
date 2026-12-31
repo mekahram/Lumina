@@ -54,6 +54,63 @@ class Reports(unittest.TestCase):
             other = checks.series([f], "p99", False)
             self.assertTrue(checks.compare({"bench": checks.stats([5])}, other, 10, 0)[0]["failed"])
 
+    def test_percentile_decisions(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "trace.json"
+            doc = fixture()
+            lane = doc["threads"][0]
+            entry = lane["entries"][0]
+            lane["entries"] = [entry]
+            entry.update(kind="period", calls=1000, budget_ns=5000)
+            doc["corrected_durations_ns"] = [0] * 1000
+            runs = []
+            for jitter in (1023, 1024, 1151):
+                # Older exports have coarse estimates but retain exact intervals.
+                entry["p99_ns"] = 1023 if jitter == 1023 else 1151
+                doc["events"] = [[1, 0, i, 0, 0, 0, 0, 5000 - (jitter if i < 990 else 2000)]
+                                 for i in range(1000)]
+                path.write_text(json.dumps(doc))
+                runs.append(checks.series([path], "p99", True))
+            self.assertFalse(checks.compare(runs[0], runs[1], 5, 0)[0]["failed"])
+            self.assertTrue(checks.compare(runs[1], runs[2], 5, 0)[0]["failed"])
+            doc["events"].pop()
+            doc["corrected_durations_ns"].pop()
+            for version in ("legacy", "current"):
+                if version == "current":
+                    entry["percentiles_exact"] = False
+                path.write_text(json.dumps(doc))
+                with self.assertRaisesRegex(ValueError, "Incomplete"):
+                    checks.series([path], "p99", False)
+                self.assertTrue(checks.series([path], "mean", False))
+
+    def test_counter_regression(self):
+        with tempfile.TemporaryDirectory() as d:
+            base, candidate, output = [Path(d) / name for name in ("a.json", "b.json", "out.json")]
+            doc = fixture()
+            entries = doc["threads"][0]["entries"]
+            counter = entries[0]
+            counter.update(kind="counter", name="cycles", value=20, calls=2, budget_ns=0, p99_ns=0)
+            base.write_text(json.dumps(doc))
+            counter.update(value=1000, calls=1)
+            candidate.write_text(json.dumps(doc))
+            cmd = [sys.executable, checks.__file__, "--baseline", str(base),
+                   "--candidate", str(candidate), "--strict", "-o", str(output)]
+            timed = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(timed.returncode, 0, timed.stderr)
+            self.assertNotIn("cycles", timed.stdout)
+            result = subprocess.run(cmd + ["--metric", "counter-mean"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            rows = json.loads(output.read_text())["results"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["baseline"]["mean_count"], 10)
+            self.assertEqual(rows[0]["candidate"]["mean_count"], 1000)
+            self.assertNotIn("_ns", json.dumps(rows))
+            self.assertNotIn(" ns", result.stdout)
+            del entries[1:]
+            candidate.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(ValueError, "counter-mean"):
+                checks.series([candidate], "p99", False)
+
     def test_classic_loss(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "instrument.json"
@@ -155,6 +212,10 @@ class Reports(unittest.TestCase):
             self.assertEqual(len(root["children"][0]["children"]), 2)
             timed = fixture()
             timed["corrected_durations_ns"] = [34, 13, 4]
+            # First event meets its budget exactly after correction, second is late,
+            # third has no budget. Timeline geometry must still use raw durations.
+            for entry, budget in zip(timed["threads"][0]["entries"], (34, 12, 0)):
+                entry["budget_ns"] = budget
             timed["threads"][0]["entries"][0].update(
                 raw=dict(total_ns=50, self_ns=25), total_ns=34, self_ns=17,
                 instrumentation_overhead_ns=16, overhead_ratio=0.32, child_calls=2, descendant_calls=2)
@@ -165,10 +226,10 @@ class Reports(unittest.TestCase):
                     script = page.split("<script>")[1].split("</script>")[0]
                     payload = page.split('id="payload">')[1].split("</script>")[0]
                     mock = """
-const elements={}, window={devicePixelRatio:1};
+const bars=[], elements={}, window={devicePixelRatio:1};
 function element(){return {children:[], style:{},clientWidth:1100,value:"",
   append(c){this.children.push(c)},replaceChildren(){this.children=[]},
-  setAttribute(k,v){if(v==="Timing")elements.timing=this},getContext(){return {scale(){},fillRect(){},fillText(){}}}}}
+  setAttribute(k,v){if(v==="Timing")elements.timing=this},getContext(){return {scale(){},fillRect(x,y,w){bars.push([this.fillStyle,w])},fillText(){}}}}}
 const document={createElement:element,getElementById:k=>elements[k]||(elements[k]=element())};
 document.getElementById("payload").textContent=""" + json.dumps(payload) + ";"
                     test = """
@@ -176,8 +237,12 @@ search.oninput();
 if(doc.corrected_durations_ns){
   const slot = doc.threads[0].entries[0];
   for (const [mode,total] of [["raw",50],["corrected",34]]) {
+    bars.length=0;
     elements.timing.value=mode;
     elements.timing.onchange();
+    if(bars.length!==3 || bars[0][1]!==1099 ||
+       bars.map(([color])=>color==="#c2324c").join()!=="false,true,false")
+      throw Error("Incorrect timeline budgets or geometry in "+mode+JSON.stringify(bars));
     if(slot.total_ns!==total) throw Error("Bad total in "+mode);
   }
 }

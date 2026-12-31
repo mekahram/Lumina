@@ -12,13 +12,15 @@ using profiler::detail::Kind;
 using profiler::detail::Resolver;
 using profiler::detail::Token;
 
+using TraceHistogram = Histogram<3>;
+
 struct Slot {
     const char* name = nullptr;
     const void* fn = nullptr;
     Kind kind{};
     std::uint64_t budget = 0, violations = 0, sum = 0;
     std::uint64_t interval_min = UINT64_MAX, interval_max = 0;
-    Histogram<3> hist, raw;
+    TraceHistogram hist, raw;
     lat::detail::TimingTotals timing;
 };
 struct Event {
@@ -28,6 +30,7 @@ struct Event {
     int cpu = -1, end_cpu = -1;
 };
 struct Frame {
+    std::uint64_t sequence = 0;
     lat::detail::NestedTiming timing;
     Event event;
     Event* output = nullptr;

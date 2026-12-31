@@ -16,17 +16,25 @@ class ModeB(unittest.TestCase):
         self.assertEqual(doc["rejected"], 0)
         self.assertEqual(len(doc["events"]), len(doc["corrected_durations_ns"]))
         slots, parents, _ = trace_report.index(doc, corrected=True)
-        totals = {key: [0, 0] for key in slots}
+        self.assertEqual(doc["histogram_max_relative_error"], 0.125)
+        samples = {key: ([], []) for key in slots}
         for event, duration in zip(doc["events"], doc["corrected_durations_ns"]):
-            pair = totals[tuple(event[:2])]
-            pair[0] += event[3]
-            pair[1] += duration
+            raw, corrected = samples[tuple(event[:2])]
+            raw.append(event[3])
+            corrected.append(duration)
         for key, entry in slots.items():
             if entry["kind"] in ("period", "counter"):
                 self.assertNotIn("raw", entry)
                 continue
-            raw, corrected = totals[key]
-            self.assertEqual([raw, corrected], [entry["raw"]["total_ns"], entry["total_ns"]])
+            self.assertTrue(entry["percentiles_exact"])
+            for series, values in zip((entry["raw"], entry), samples[key]):
+                self.assertEqual(len(values), entry["calls"])
+                self.assertEqual(sum(values), series["total_ns"])
+                values.sort()
+                for field, per_mille in (("p50_ns", 500), ("p99_ns", 990), ("p999_ns", 999)):
+                    rank = (len(values) * per_mille + 999) // 1000
+                    self.assertEqual(series[field], values[rank - 1])
+            raw, corrected = entry["raw"]["total_ns"], entry["total_ns"]
             self.assertLessEqual(entry["self_ns"], corrected)
             self.assertLessEqual(entry["child_calls"], entry["descendant_calls"])
             self.assertEqual(entry["instrumentation_overhead_ns"], raw - corrected)
