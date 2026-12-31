@@ -14,6 +14,25 @@ using profiler::detail::Token;
 
 using TraceHistogram = Histogram<3>;
 
+// Bucket heads and links share an array. Indices are one-based so zero
+// terminates a chain, even when every function slot is occupied.
+struct IndexEntry {
+    std::uint32_t head = 0, next = 0;
+    std::uint64_t hash = 0;
+};
+
+struct Event {
+    ticks_t start = 0, end = 0, corrected = 0;
+    std::uint64_t value = 0;
+    std::uint32_t slot = 0, depth = 0;  // Both limits are checked at initialization.
+    int cpu = -1, end_cpu = -1;
+    ticks_t raw_self = 0, self = 0;
+};
+
+struct Durations {
+    std::uint64_t corrected = 0, raw = 0;
+};
+
 struct Slot {
     const char* name = nullptr;
     const void* fn = nullptr;
@@ -22,12 +41,29 @@ struct Slot {
     std::uint64_t interval_min = UINT64_MAX, interval_max = 0;
     TraceHistogram hist, raw;
     lat::detail::TimingTotals timing;
-};
-struct Event {
-    ticks_t start = 0, end = 0, corrected = 0;
-    std::uint64_t value = 0;
-    std::size_t slot = 0, depth = 0;
-    int cpu = -1, end_cpu = -1;
+
+    // Replay retained events at export. Only events beyond capacity use this
+    // path while recording, so every completed call contributes exactly once.
+    Durations account(const Event& e, const TickConverter& clock) noexcept {
+        const auto ns = [&](ticks_t t) { return static_cast<std::uint64_t>(clock.to_ns(t)); };
+        Durations d;
+        if (kind == Kind::period) {
+            d.corrected = e.value > budget ? e.value - budget : budget - e.value;
+            violations += e.value > budget;
+            if (e.value < interval_min) interval_min = e.value;
+            if (e.value > interval_max) interval_max = e.value;
+        } else if (kind != Kind::counter) {
+            d.corrected = ns(e.corrected);
+            d.raw = ns(lat::detail::NestedTiming::difference(e.end, e.start));
+            violations += budget && d.corrected > budget;
+            raw.record(d.raw);
+            timing.raw_self += ns(e.raw_self);
+            timing.self += ns(e.self);
+        }
+        hist.record(d.corrected);
+        sum += e.value;
+        return d;
+    }
 };
 struct Frame {
     std::uint64_t sequence = 0;
@@ -39,6 +75,7 @@ struct Frame {
 };
 struct alignas(64) Lane {
     char name[64]{};
+    IndexEntry* index = nullptr;
     Slot* slots = nullptr;
     Event* events = nullptr;
     Frame* stack = nullptr;
@@ -54,6 +91,7 @@ struct Recorder {
     ticks_t clock_cost = 0;
     std::unique_ptr<Lane[]> lanes;
     std::unique_ptr<Frame[]> frames;
+    std::unique_ptr<IndexEntry[]> index;
     std::unique_ptr<Slot[]> slots;
     std::unique_ptr<Event[]> events;
     std::atomic<std::size_t> claimed{0}, rejected{0};

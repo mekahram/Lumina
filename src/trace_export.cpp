@@ -52,35 +52,34 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
     const char* kinds[] = {"scope",   "function", "period", "allocation",
                            "release", "lock",     "sample", "counter"};
     std::vector<bool> visible(threads * r.config.max_functions);
+    // Reuse one dense accumulator without modifying a paused capture.
+    auto scratch = std::make_unique<Slot>();
     for (std::size_t i = 0; i < threads; ++i) {
         auto& lane = r.lanes[i];
         if (i) meta << ',';
         std::size_t unfinished = 0;
-        std::vector<Samples> samples(r.config.max_functions);
+        std::vector<std::vector<const Event*>> groups(lane.functions);
         for (std::size_t j = 0; j < lane.used; ++j) {
             const auto& e = lane.events[j];
-            if (!e.end) {
+            if (e.end)
+                groups[e.slot].push_back(&e);
+            else
                 ++unfinished;
-                continue;
-            }
-            const auto& slot = lane.slots[e.slot];
-            auto& values = samples[e.slot];
-            if (slot.kind == Kind::period) {
-                const auto target = slot.budget;
-                const auto jitter = e.value > target ? e.value - target : target - e.value;
-                values.corrected.push_back(jitter);
-            } else if (slot.kind != Kind::counter) {
-                values.corrected.push_back(ns(r, e.corrected));
-                values.raw.push_back(ns(r, e.end > e.start ? e.end - e.start : 0));
-            }
         }
         meta << "{\"id\":" << i << ",\"name\":" << quote(lane.name)
              << ",\"dropped\":" << lane.dropped << ",\"overflow\":" << lane.overflow
              << ",\"incomplete\":" << unfinished << ",\"migrations\":" << lane.migrations
              << ",\"entries\":[";
         bool first = true;
-        for (std::size_t j = 0; j < r.config.max_functions; ++j) {
-            auto& s = lane.slots[j];
+        for (std::size_t j = 0; j < lane.functions; ++j) {
+            auto& s = *scratch;
+            s = lane.slots[j];
+            Samples values;
+            for (const auto* event : groups[j]) {
+                const auto d = s.account(*event, r.clock);
+                if (s.kind != Kind::counter) values.corrected.push_back(d.corrected);
+                if (s.kind != Kind::period && s.kind != Kind::counter) values.raw.push_back(d.raw);
+            }
             auto& h = s.hist;
             if (!h.count()) continue;
             std::string name = s.name ? s.name : lane.resolver(const_cast<void*>(s.fn));
@@ -94,7 +93,6 @@ bool write_capture(const Recorder& recorder, const std::string& path) {
                  << ",\"value\":" << s.sum << ",\"calls\":" << h.count()
                  << ",\"total_ns\":" << h.total() << ",\"min_ns\":" << h.min()
                  << ",\"max_ns\":" << h.max();
-            auto& values = samples[j];
             if (s.kind != Kind::counter) {
                 meta << ",\"percentiles_exact\":"
                      << (values.corrected.size() == h.count() ? "true" : "false");

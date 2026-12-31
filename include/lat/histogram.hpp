@@ -14,6 +14,8 @@
 namespace lat {
 
 namespace detail {
+class PagedHistogram;
+
 // Index of the most significant bit. Requires v > 0.
 inline unsigned msb_index(std::uint64_t v) noexcept {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -130,6 +132,7 @@ public:
     }
 
 private:
+    friend class detail::PagedHistogram;
     std::array<std::uint64_t, kBucketCount> counts_{};
     std::uint64_t count_ = 0;
     std::uint64_t sum_ = 0;
