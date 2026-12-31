@@ -122,10 +122,18 @@ private:
     double ns_per_tick_;
 };
 
-/// Use the hardware frequency when available, otherwise take the median of up to 16 trials.
-inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono::milliseconds(100),
-                               int rounds = 3) {
-    if (!Clock::needs_calibration) return TickConverter(Clock::known_ticks_per_ns());
+/// Frequency range of the calibration trials, in ticks per nanosecond.
+struct Calibration {
+    TickConverter converter;
+    double lowest, highest;
+    int trials;
+};
+
+inline Calibration calibrate_clock(std::chrono::milliseconds duration, int rounds = 3) {
+    if (!Clock::needs_calibration) {
+        const auto rate = Clock::known_ticks_per_ns();
+        return {TickConverter(rate), rate, rate, 0};
+    }
 
     using sc = std::chrono::steady_clock;
     double results[16];
@@ -153,7 +161,13 @@ inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono:
             results[j] = results[j - 1];
             results[j - 1] = tmp;
         }
-    return TickConverter(results[rounds / 2]);
+    return {TickConverter(results[rounds / 2]), results[0], results[rounds - 1], rounds};
+}
+
+/// Use the hardware frequency when available, otherwise take the median of up to 16 trials.
+inline TickConverter calibrate(std::chrono::milliseconds duration = std::chrono::milliseconds(100),
+                               int rounds = 3) {
+    return calibrate_clock(duration, rounds).converter;
 }
 
 }  // namespace lat

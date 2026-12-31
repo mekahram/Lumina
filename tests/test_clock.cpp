@@ -1,5 +1,6 @@
 // Adım 1 testleri — bağımlılıksız, basit assert tabanlı.
 #include <lat/clock.hpp>
+#include <lat/diagnostics.hpp>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -26,7 +27,19 @@ int main() {
     CHECK(monotonic);
 
     // 2) Frekans makul aralıkta olmalı (1 MHz .. 10 GHz).
-    auto conv = lat::calibrate(std::chrono::milliseconds(50));
+    const auto calibration = lat::calibrate_clock(std::chrono::milliseconds(50));
+    auto conv = calibration.converter;
+    CHECK(calibration.trials == (lat::Clock::needs_calibration ? 3 : 0));
+    CHECK(calibration.lowest <= conv.ticks_per_ns());
+    CHECK(calibration.highest >= conv.ticks_per_ns());
+    CHECK(!lat::detail::scaling_frequency(-1));
+    const auto caps = lat::clock_capabilities();
+#if defined(LAT_CLOCK_X86)
+    CHECK(caps.rdtscp.value_or(true));
+#else
+    CHECK(!caps.invariant_tsc.has_value() && !caps.rdtscp.has_value());
+    CHECK(calibration.lowest == calibration.highest);
+#endif
     CHECK(conv.ticks_per_ns() > 0.001 && conv.ticks_per_ns() < 10.0);
 
     // 3) 20 ms is a minimum wait. A preempted thread may wait longer.

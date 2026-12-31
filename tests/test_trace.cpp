@@ -25,8 +25,8 @@ void operator delete(void* p, std::size_t) noexcept {
         }                                                                                          \
     } while (0)
 using namespace std::chrono_literals;
-static std::string saved() {
-    std::ifstream file("trace-test.json");
+static std::string saved(const char* path = "trace-test.json") {
+    std::ifstream file(path);
     std::ostringstream text;
     text << file.rdbuf();
     return text.str();
@@ -110,5 +110,62 @@ int main() {
         bytes << file.rdbuf();
         CHECK(bytes.str().find("\"name\":\"" + prefix + "\"") != std::string::npos);
     }
+    lat::Session invalid({0});
+    CHECK(!invalid.valid() && lat::last_error() == lat::ErrorCode::InvalidConfig);
+    lat::Session a(c), b(c);
+    CHECK(a.valid() && b.valid() && a.storage_bytes() == lat::profiler::storage_bytes());
+    CHECK(a.start() && b.start() && lat::profiler::start());
+    CHECK(!a.start() && !a.save("bad.json"));
+    forbid_allocations = true;
+    {
+        LAT_SCOPE("default_only");
+        auto outer = b.scope("beta_only");
+        auto stale = a.scope("stale");
+        a.reset();
+        a.pause();
+        { auto hidden = a.scope("hidden"); }
+        a.resume();
+        auto budget = a.scope("alpha_only", 20us);
+        auto inner = b.scope("beta_inner");
+    }
+    forbid_allocations = false;
+    a.stop();
+    CHECK(!a.running() && b.running() && lat::profiler::running());
+    CHECK(a.save("alpha.json"));
+    auto alpha = saved("alpha.json");
+    CHECK(alpha.find("alpha_only") != std::string::npos);
+    CHECK(alpha.find("\"budget_ns\":20000") != std::string::npos);
+    for (auto key : {"beta_only", "default_only", "hidden", "stale"})
+        CHECK(alpha.find(key) == std::string::npos);
+    CHECK(a.start());
+    bool registered = false;
+    std::thread([&] {
+#ifdef LAT_REALTIME_SAFE
+        { auto unregistered = a.scope("unregistered"); }
+#endif
+        registered = a.set_thread_name("worker-a") && b.set_thread_name("worker-b");
+        auto first = a.scope("worker_alpha");
+        auto second = b.scope("worker_beta");
+    }).join();
+    CHECK(registered);
+    std::thread([&] { registered = a.set_thread_name("excess"); }).join();
+    CHECK(!registered);
+    a.stop();
+    b.stop();
+    lat::profiler::stop();
+    CHECK(a.save("alpha.json") && b.save("beta.json") && lat::profiler::save("default.json"));
+    alpha = saved("alpha.json");
+    auto beta = saved("beta.json");
+    auto global = saved("default.json");
+    CHECK(alpha.find("worker_alpha") != std::string::npos);
+    CHECK(alpha.find("worker-a") != std::string::npos);
+    for (auto key : {"alpha_only", "worker_beta", "unregistered"})
+        CHECK(alpha.find(key) == std::string::npos);
+    for (auto key : {"beta_only", "beta_inner", "worker_beta", "worker-b"})
+        CHECK(beta.find(key) != std::string::npos);
+    CHECK(beta.find("alpha") == std::string::npos);
+    CHECK(beta.find("default_only") == std::string::npos);
+    CHECK(global.find("default_only") != std::string::npos);
+    CHECK(global.find("alpha") == std::string::npos && global.find("beta") == std::string::npos);
     return 0;
 }

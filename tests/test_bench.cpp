@@ -13,11 +13,26 @@ static int failures = 0;
         }                                                                                          \
     } while (0)
 
+// Simulate a single outlier per nine-block window.
+struct TestTimer {
+    inline static int blocks = 0;
+    static lat::ticks_t start() { return 0; }
+    static lat::ticks_t stop() { return ++blocks % 9 ? 100 : 1000 + blocks; }
+};
+
 int main() {
     lat::BenchOptions opt;
     opt.iterations = 20000;
     opt.warmup_iterations = 1000;
     lat::Bench b(opt);
+    const auto info = b.diagnostics();
+    CHECK(info.pinned_cpu == b.pinned_cpu());
+    CHECK(info.tick_ns == b.converter().to_ns(1.0));
+    CHECK(info.clock_ghz == b.converter().ghz());
+    CHECK(info.overhead_ns == b.converter().to_ns(b.overhead().min));
+    CHECK(info.calibration_spread_pct.has_value() == lat::Clock::needs_calibration);
+    CHECK(info.calibration_spread_pct.value_or(0) >= 0);
+    CHECK(!info.scaling_cur_khz || *info.scaling_cur_khz > 0);
 
     // 1000 adımlık BAĞIMLI zincir: her adım bir öncekini bekler, en az
     // ~3 cycle x 1000 = ~3000 cycle. do_not_optimize sayesinde silinmemeli.
@@ -42,7 +57,8 @@ int main() {
     b.options().warmup_iterations = 10;
     b.options().iterations = 100;
     b.options().batch = 1;
-    b.run("counter", [&] { ++calls; });
+    const auto& fixed = b.run("counter", [&] { ++calls; });
+    CHECK(fixed.warmup.status == lat::WarmupStatus::Fixed && fixed.warmup.iterations == 10);
     CHECK(calls == 10 + 1000);  // warm-up + en az 1000 örnek
 
     // One call can already reach the default target in a coverage build.
@@ -98,6 +114,44 @@ int main() {
     b.options().max_batch = 7;
     b.options().batch_target_ticks = std::numeric_limits<long>::max();
     CHECK(b.choose_batch(noop) == 7);
+
+    auto& warm = b.options().warmup;
+    warm.mode = lat::WarmupMode::Adaptive;
+    warm.stable_windows = 3;
+    warm.stability_threshold = 0.02;
+    lat::detail::WarmupTracker tracker;
+    CHECK(!tracker.observe(100, warm));
+    CHECK(!tracker.observe(102, warm));
+    CHECK(!tracker.observe(104, warm));  // Adjacent values pass, the full range fails.
+    CHECK(!tracker.observe(0, warm));
+    CHECK(!tracker.observe(100, warm));
+    CHECK(!tracker.observe(101, warm));
+    CHECK(tracker.observe(102, warm));
+
+    warm.min_iterations = 140;
+    warm.max_iterations = 200;
+    warm.block_iterations = 5;
+    warm.stability_threshold = 0;
+    calls = 0;
+    auto count = [&] { ++calls; };
+    const auto stable = lat::detail::warmup<TestTimer>(count, warm, 0);
+    CHECK(stable.status == lat::WarmupStatus::Stable);
+    CHECK(stable.iterations == 180 && calls == 180);
+
+    b.options().batch = 1;
+    warm.min_iterations = 0;
+    warm.max_iterations = 37;
+    calls = 0;
+    const auto& limited = b.run("limited", count);
+    CHECK(limited.warmup.status == lat::WarmupStatus::LimitReached);
+    CHECK(limited.warmup.iterations == 37 && calls == 1037);
+    CHECK(limited.hist->count() + static_cast<std::uint64_t>(limited.migrated) == 1000);
+    warm.block_iterations = 0;
+    calls = 0;
+    const auto& invalid = b.run("invalid", count);
+    CHECK(invalid.warmup.status == lat::WarmupStatus::InvalidOptions);
+    CHECK(invalid.warmup.iterations == 0 && calls == 1000);
+    b.report();
 
 #if defined(__linux__)
     CHECK(!lat::pin_to_cpu(-1));

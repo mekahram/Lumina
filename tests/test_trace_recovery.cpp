@@ -82,6 +82,12 @@ int main() {
         CHECK(rec::storage_bytes() == bytes && capture() == before);
     }
 
+    fail_at = 3;
+    lat::Session failed(small);
+    CHECK(!failed.valid() && lat::last_error() == lat::ErrorCode::AllocationFailed);
+    CHECK(!failed.storage_bytes() && !failed.start());
+    CHECK(rec::storage_bytes() == bytes && capture() == before);
+
     // A new frame at the same stack address replaces an unwound sibling.
     CHECK(rec::start());
     leave(unrelated);

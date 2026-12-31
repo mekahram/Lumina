@@ -12,15 +12,11 @@ namespace {
 using namespace recording;
 Recorder recorder;
 std::uint64_t generation = 0;
-// Odd epochs record, even epochs ignore hooks. A transition invalidates every
-// active frame without writing to any other thread's stack.
-std::atomic<std::uint64_t> epoch{0};
 #ifdef LAT_REALTIME_SAFE
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free &&
                   std::atomic<std::size_t>::is_always_lock_free,
               "Bounded recording requires lock-free epoch and registration counters");
 #endif
-bool stopped = true;
 thread_local Lane* local = nullptr;
 thread_local std::uint64_t local_generation = 0;
 thread_local bool control = false;
@@ -30,6 +26,16 @@ struct Control {
     Control() { control = true; }
     ~Control() { control = previous; }
 };
+
+Lane* claim(Recorder& r) noexcept {
+    const auto i = r.claimed.fetch_add(1, std::memory_order_relaxed);
+    if (i >= r.config.max_threads) {
+        r.rejected.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
+    prepare_measurement_thread();
+    return &r.lanes[i];
+}
 
 Lane* acquire(bool explicitly_registered) noexcept {
     if (!generation) return nullptr;
@@ -46,20 +52,15 @@ Lane* acquire(bool explicitly_registered) noexcept {
     (void)explicitly_registered;
 #endif
     local_generation = generation;
-    const auto i = recorder.claimed.fetch_add(1, std::memory_order_relaxed);
-    if (i >= recorder.config.max_threads) {
-        recorder.rejected.fetch_add(1, std::memory_order_relaxed);
-        return local = nullptr;
-    }
-    prepare_measurement_thread();
-    return local = &recorder.lanes[i];
+    local = claim(recorder);
+    return local;
 }
 
-std::uint32_t find_slot(Lane& lane, const char* label, const void* fn, Kind kind,
+std::uint32_t find_slot(const Recorder& r, Lane& lane, const char* label, const void* fn, Kind kind,
                         std::uint64_t budget) noexcept {
     // Mix aligned pointers and budget variants. Scale the high word to any
     // configured capacity without dividing on each probe.
-    const auto size = static_cast<std::uint32_t>(recorder.config.max_functions);
+    const auto size = static_cast<std::uint32_t>(r.config.max_functions);
     const auto key = reinterpret_cast<std::uintptr_t>(fn ? fn : label);
     const auto hash = (key ^ budget ^ static_cast<unsigned>(kind)) * 0x9E3779B97F4A7C15ULL;
     auto& head = lane.index[((hash >> 32) * size) >> 32].head;
@@ -83,8 +84,7 @@ std::uint32_t find_slot(Lane& lane, const char* label, const void* fn, Kind kind
     return index;
 }
 
-void clear_capture() {
-    auto& r = recorder;
+void clear_capture(Recorder& r) {
     for (std::size_t i = 0; i < r.config.max_threads; ++i) {
         auto& lane = r.lanes[i];
         std::fill_n(lane.index, r.config.max_functions, IndexEntry{});
@@ -96,11 +96,22 @@ void clear_capture() {
     r.rejected.store(0);
     r.origin = Clock::start();
 }
-}  // namespace
 
-bool initialize(Config c) {
-    Control guard;
-    if (!stopped) return detail::result(ErrorCode::InvalidState);
+bool begin_capture(Recorder& r) {
+    clear_capture(r);
+    r.stopped = false;
+    r.resume();
+    return detail::result();
+}
+
+void reset_capture(Recorder& r) {
+    const bool active = r.running();
+    r.pause();
+    clear_capture(r);
+    if (active) r.resume();
+}
+
+bool allocate(Recorder& r, Config c) {
     if (!c.max_threads || !c.max_functions || !c.max_stack_depth || !c.events_per_thread ||
         c.max_threads > UINT32_MAX || c.max_functions > UINT32_MAX ||
         c.max_stack_depth > UINT32_MAX)
@@ -130,7 +141,6 @@ bool initialize(Config c) {
         lanes[i].stack = frames.get() + i * c.max_stack_depth;
     }
     prepare_measurement_thread();
-    auto& r = recorder;
     r.config = c;
     r.bytes = c.memory_limit - remaining;
     r.clock = calibrate();
@@ -141,15 +151,10 @@ bool initialize(Config c) {
     r.events = std::move(events);
     r.frames = std::move(frames);
     r.claimed.store(0);
-    ++generation;
     return detail::result();
 }
 
-bool set_thread_name(const char* name) noexcept {
-    Control guard;
-    if (!generation) return detail::result(ErrorCode::InvalidState);
-    if (!name) return detail::result(ErrorCode::InvalidConfig);
-    Lane* lane = acquire(true);
+bool name_lane(Lane* lane, const char* name) noexcept {
     if (!lane) return detail::result(ErrorCode::ThreadLimitExceeded);
     // If the first omitted byte is a UTF-8 continuation, omit the whole character.
     std::size_t n = 0;
@@ -162,73 +167,14 @@ bool set_thread_name(const char* name) noexcept {
     return detail::result();
 }
 
-namespace profiler {
-// Keep both lifetime boundaries in this uninstrumented translation unit.
-// A hook in a constructor would push a frame underneath the span it starts.
-Scope::Scope(const char* name, std::chrono::nanoseconds budget) noexcept
-    : token_(detail::enter(name, budget.count() > 0 ? budget.count() : 0, detail::Kind::scope)) {}
-Scope::~Scope() {
-    detail::leave(token_);
-}
-detail::MetricSpan::MetricSpan(const char* name, Kind kind) noexcept
-    : token(enter(name, 0, kind)) {}
-detail::MetricSpan::~MetricSpan() {
-    leave(token, value);
-}
-
-bool start() {
-    Control guard;
-    if (!stopped) return lat::detail::result(ErrorCode::InvalidState);
-    if (!generation && !initialize()) return false;
-    if (!acquire(true)) return lat::detail::result(ErrorCode::ThreadLimitExceeded);
-    clear_capture();
-    stopped = false;
-    epoch.fetch_add(1);
-    return lat::detail::result();
-}
-bool running() noexcept {
-    return (epoch.load(std::memory_order_acquire) & 1) != 0;
-}
-void pause() noexcept {
-    if (running()) epoch.fetch_add(1);
-}
-void resume() noexcept {
-    if (!stopped && !running()) epoch.fetch_add(1);
-}
-void stop() noexcept {
-    pause();
-    stopped = true;
-}
-void reset() {
-    Control guard;
-    if (!generation) return;
-    const bool active = running();
-    pause();
-    clear_capture();
-    if (active) resume();
-}
-std::size_t storage_bytes() noexcept {
-    return recorder.bytes;
-}
-
-namespace detail {
-std::uint64_t capture_epoch() noexcept {
-    const auto current = epoch.load(std::memory_order_acquire);
-    return current & 1 ? current : 0;
-}
-Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
-            std::uint64_t outer_start) noexcept {
-    const auto current = epoch.load(std::memory_order_acquire);
-    if (!(current & 1) || control || (!name && !fn)) return {};
-    const auto outer = outer_start ? outer_start : Clock::start();
-    Lane* lane = acquire(false);
-    if (!lane) return {};
+Token enter_frame(Recorder& r, Lane* lane, std::uint64_t current, ticks_t outer, const char* name,
+                  std::uint64_t budget, Kind kind, const void* fn) noexcept {
     if (lane->epoch != current) {
         lane->epoch = current;
         lane->depth = 0;
     }
     const auto depth = static_cast<std::uint32_t>(lane->depth);
-    if (lane->depth >= recorder.config.max_stack_depth) {
+    if (lane->depth >= r.config.max_stack_depth) {
         ++lane->overflow;
         // Only compiler hooks need to balance exits without a stored frame.
         if (fn) ++lane->depth;
@@ -237,11 +183,11 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
     ++lane->depth;
     auto& f = lane->stack[depth];
     ++f.sequence;
-    auto slot = find_slot(*lane, name, fn, kind, budget);
+    auto slot = find_slot(r, *lane, name, fn, kind, budget);
     f.timing = {outer};
     f.fn = fn;
     f.output = nullptr;
-    if (slot < recorder.config.max_functions && lane->used < recorder.config.events_per_thread) {
+    if (slot < r.config.max_functions && lane->used < r.config.events_per_thread) {
         f.output = &lane->events[lane->used++];
         f.output->end = 0;
         f.output->depth = depth;
@@ -253,11 +199,10 @@ Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
     return {current, depth, &f, f.sequence};
 }
 
-void leave(Token token, std::uint64_t value) noexcept {
-    if (!token.epoch || token.epoch != epoch.load(std::memory_order_acquire)) return;
-    auto* lane = local;
+void leave_frame(Recorder& r, Lane* lane, Token token, std::uint64_t value) noexcept {
+    if (!token.epoch || token.epoch != r.epoch.load(std::memory_order_acquire)) return;
     if (!lane || lane->epoch != token.epoch || lane->depth <= token.depth) return;
-    if (token.depth >= recorder.config.max_stack_depth) return;
+    if (token.depth >= r.config.max_stack_depth) return;
     auto& frame = lane->stack[token.depth];
     // A skipped scope can outlive its slot. Check ownership before popping anything.
     if (token.frame != &frame || token.sequence != frame.sequence) return;
@@ -276,8 +221,8 @@ void leave(Token token, std::uint64_t value) noexcept {
     event.end_cpu = current_cpu();
 #endif
     const auto raw = NestedTiming::difference(event.end, event.start);
-    auto sample = frame.timing.finish(raw, recorder.clock_cost);
-    if (event.slot < recorder.config.max_functions) {
+    auto sample = frame.timing.finish(raw, r.clock_cost);
+    if (event.slot < r.config.max_functions) {
         event.value = value;
         auto& slot = lane->slots[event.slot];
         const bool point_metric = slot.kind == Kind::period || slot.kind == Kind::counter;
@@ -293,13 +238,190 @@ void leave(Token token, std::uint64_t value) noexcept {
         if (frame.output)
             *frame.output = event;
         else
-            slot.account(event, recorder.clock);
+            slot.account(event, r.clock);
     }
     if (token.depth) {
         auto& parent = lane->stack[token.depth - 1].timing;
         const auto outer = NestedTiming::difference(Clock::stop(), frame.timing.outer_start);
         parent.add_child(sample, outer, frame.timing.descendants);
     }
+}
+}  // namespace
+
+bool initialize(Config c) {
+    Control guard;
+    if (!recorder.stopped) return detail::result(ErrorCode::InvalidState);
+    if (!allocate(recorder, c)) return false;
+    ++generation;
+    return true;
+}
+
+bool set_thread_name(const char* name) noexcept {
+    Control guard;
+    if (!generation) return detail::result(ErrorCode::InvalidState);
+    if (!name) return detail::result(ErrorCode::InvalidConfig);
+    return name_lane(acquire(true), name);
+}
+
+namespace {
+// Thread IDs are never recycled when a worker exits. Keep registration local
+// to each recorder so two sessions can interleave scopes on the same thread.
+std::atomic<std::uint64_t> next_worker{1};
+thread_local std::uint64_t worker = 0;
+
+Lane* session_lane(Recorder& r, bool registering) noexcept {
+    if (worker) {
+        const auto claimed = r.claimed.load(std::memory_order_relaxed);
+        const auto count = std::min(claimed, r.config.max_threads);
+        for (std::size_t i = 0; i < count; ++i)
+            if (r.lanes[i].owner.load(std::memory_order_relaxed) == worker) return &r.lanes[i];
+    }
+#ifdef LAT_REALTIME_SAFE
+    if (!registering) {
+        r.rejected.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
+#else
+    (void)registering;
+#endif
+    auto* lane = claim(r);
+    if (!lane) return nullptr;
+    if (!worker) worker = next_worker.fetch_add(1, std::memory_order_relaxed);
+    lane->owner.store(worker, std::memory_order_relaxed);
+    return lane;
+}
+}  // namespace
+
+Session::Session(Config config) {
+    Control guard;
+    recorder_.reset(new (std::nothrow) Recorder);
+    if (!recorder_)
+        detail::result(ErrorCode::AllocationFailed);
+    else if (!allocate(*recorder_, config))
+        recorder_.reset();
+}
+
+Session::~Session() = default;
+
+std::size_t Session::storage_bytes() const noexcept {
+    return recorder_ ? recorder_->bytes : 0;
+}
+
+bool Session::set_thread_name(const char* name) noexcept {
+    Control guard;
+    if (!recorder_) return detail::result(ErrorCode::InvalidState);
+    if (!name) return detail::result(ErrorCode::InvalidConfig);
+    return name_lane(session_lane(*recorder_, true), name);
+}
+
+bool Session::start() {
+    Control guard;
+    if (!recorder_ || !recorder_->stopped) return detail::result(ErrorCode::InvalidState);
+    if (!session_lane(*recorder_, true)) return detail::result(ErrorCode::ThreadLimitExceeded);
+    return begin_capture(*recorder_);
+}
+
+bool Session::running() const noexcept {
+    return recorder_ && recorder_->running();
+}
+void Session::pause() noexcept {
+    if (recorder_) recorder_->pause();
+}
+void Session::resume() noexcept {
+    if (recorder_) recorder_->resume();
+}
+void Session::stop() noexcept {
+    if (recorder_) recorder_->stop();
+}
+void Session::reset() {
+    Control guard;
+    if (recorder_) reset_capture(*recorder_);
+}
+bool Session::save(const std::string& path) const {
+    Control guard;
+    if (!recorder_ || running()) return detail::result(ErrorCode::InvalidState);
+    return recording::write_capture(*recorder_, path);
+}
+
+Session::Scope Session::scope(const char* name, std::chrono::nanoseconds budget) & noexcept {
+    return Scope(recorder_.get(), name, budget);
+}
+
+Session::Scope::Scope(Recorder* r, const char* name, std::chrono::nanoseconds budget) noexcept
+    : recorder_(r) {
+    if (!r || !name || control) return;
+    const auto current = r->epoch.load(std::memory_order_acquire);
+    if (!(current & 1)) return;
+    const auto outer = Clock::start();
+    lane_ = session_lane(*r, false);
+    if (!lane_) return;
+    const auto ns = budget.count() > 0 ? budget.count() : 0;
+    token_ = enter_frame(*r, lane_, current, outer, name, ns, Kind::scope, nullptr);
+}
+
+Session::Scope::~Scope() {
+    if (!token_.epoch || lane_->owner.load(std::memory_order_relaxed) != worker) return;
+    leave_frame(*recorder_, lane_, token_, 0);
+}
+
+namespace profiler {
+// Keep both lifetime boundaries in this uninstrumented translation unit.
+// A hook in a constructor would push a frame underneath the span it starts.
+Scope::Scope(const char* name, std::chrono::nanoseconds budget) noexcept
+    : token_(detail::enter(name, budget.count() > 0 ? budget.count() : 0, detail::Kind::scope)) {}
+Scope::~Scope() {
+    detail::leave(token_);
+}
+detail::MetricSpan::MetricSpan(const char* name, Kind kind) noexcept
+    : token(enter(name, 0, kind)) {}
+detail::MetricSpan::~MetricSpan() {
+    leave(token, value);
+}
+
+bool start() {
+    Control guard;
+    if (!recorder.stopped) return lat::detail::result(ErrorCode::InvalidState);
+    if (!generation && !initialize()) return false;
+    if (!acquire(true)) return lat::detail::result(ErrorCode::ThreadLimitExceeded);
+    return begin_capture(recorder);
+}
+bool running() noexcept {
+    return recorder.running();
+}
+void pause() noexcept {
+    recorder.pause();
+}
+void resume() noexcept {
+    recorder.resume();
+}
+void stop() noexcept {
+    recorder.stop();
+}
+void reset() {
+    Control guard;
+    if (generation) reset_capture(recorder);
+}
+std::size_t storage_bytes() noexcept {
+    return recorder.bytes;
+}
+
+namespace detail {
+std::uint64_t capture_epoch() noexcept {
+    const auto current = recorder.epoch.load(std::memory_order_acquire);
+    return current & 1 ? current : 0;
+}
+Token enter(const char* name, std::uint64_t budget, Kind kind, const void* fn,
+            std::uint64_t outer_start) noexcept {
+    const auto current = recorder.epoch.load(std::memory_order_acquire);
+    if (!(current & 1) || control || (!name && !fn)) return {};
+    const auto outer = outer_start ? outer_start : Clock::start();
+    Lane* lane = acquire(false);
+    if (!lane) return {};
+    return enter_frame(recorder, lane, current, outer, name, budget, kind, fn);
+}
+
+void leave(Token token, std::uint64_t value) noexcept {
+    leave_frame(recorder, local, token, value);
 }
 void point(const char* name, Kind kind, std::uint64_t value, std::uint64_t budget) noexcept {
     leave(enter(name, budget, kind), value);
@@ -319,7 +441,8 @@ bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark,
     if (entering) {
         // Only compiler frames have physical stack markers. A live manual
         // scope is a boundary. Unwound events remain incomplete on export.
-        if (mark && local && local_generation == generation && local->epoch == epoch.load()) {
+        if (mark && local && local_generation == generation &&
+            local->epoch == recorder.epoch.load()) {
             while (local->depth && local->depth <= recorder.config.max_stack_depth) {
                 const auto& top = local->stack[local->depth - 1];
                 if (!top.fn || top.stack_mark > mark) break;
@@ -331,7 +454,7 @@ bool hook(void* fn, bool entering, Resolver resolver, std::uintptr_t mark,
             local->resolver = resolver;
             local->stack[t.depth].stack_mark = mark;
         }
-    } else if (local && local_generation == generation && local->epoch == epoch.load() &&
+    } else if (local && local_generation == generation && local->epoch == recorder.epoch.load() &&
                local->depth) {
         auto d = local->depth - 1;
         if (d >= recorder.config.max_stack_depth) {

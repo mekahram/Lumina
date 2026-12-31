@@ -52,6 +52,39 @@ int main() {
 
 Mod B için `LAT_BUILD_INSTRUMENT=ON` ve `LAT_BUILD_TRACE=ON` ile derle. `lat_enable_instrumentation(my_app EXCLUDE_STDLIB ON)` otomatik kancaları bağlar. `<lat/instrument.hpp>` üzerinden aynı `start()` ve `stop()` çağrılarını yap. Elle işaretlemeyi de kullanıyorsan `lat::trace` hedefini ayrıca bağla. `initialize()` başarılı olunca süreç oturum yönetimine geçer. Mod B'nin kapanışta aldığı eski raporun yerine `profiler::save()` kullan. İsim çözümü ve rapor filtreleri kayıt dışa aktarılırken çalışır. Derleme sırasında elenmeyen fonksiyonlar filtrelense bile tamponda yer kaplar.
 
+## Bağımsız oturumlar
+
+`lat::trace` ile aynı süreçte birden çok elle işaretlenmiş kayıt tutabilirsin. Her `Session` kendi kapasitesini, çalışan listesini, saat kalibrasyonunu ve ölçümlerini saklar. Birini durdurmak veya sıfırlamak diğer kayıtları etkilemez. `lat::initialize()` çağırmak gerekmez. `LAT_SCOPE`, metrik makroları ve Mod B kancaları varsayılan profil kaydına bağlı kalır.
+
+```cpp
+#include <lat/lat.hpp>
+using namespace std::chrono_literals;
+
+int main() {
+    lat::Config config;
+    config.max_threads = 1;
+    lat::Session pipeline(config);
+    if (!pipeline.valid() || !pipeline.start()) return 1;
+    lat::Session decoder(config);
+    if (!decoder.valid() || !decoder.start()) return 1;
+    {
+        auto packet = pipeline.scope("packet");
+        {
+            auto decode = decoder.scope("decode", 50us);
+            // Decode the packet.
+        }
+        decoder.stop();
+        // Continue processing the packet.
+    }
+    pipeline.stop();
+    return !(pipeline.save("pipeline.lat") && decoder.save("decoder.json"));
+}
+```
+
+- Kurulum hatasında `valid()` değeri `false` olur. Nedeni öğrenmek için hemen `lat::last_error()` çağır. Bellek sınırı her nesneye ayrı uygulanır. Toplam dizi maliyeti için `storage_bytes()` değerlerini topla.
+- `start()` çağrısını yapan iş parçacığı bir yuva kullanır. Her ek çalışan gerçek zamanlı bölüme girmeden önce kullanacağı her oturumda `session.set_thread_name("worker")` çağırmalı. `LAT_REALTIME_SAFE` ile kayıtsız çalışanın kapsamı reddedilir. Diğer derlemelerde ilk kapsam otomatik kayıt yapabilir. Yuva araması en fazla `max_threads` girdiyi tarar. Çalışan havuzu değişince yeni bir nesne oluştur.
+- Kapsamı açan iş parçacığında kapat. Etiket metnini dışa aktarma bitene kadar değiştirme veya serbest bırakma. Oturumu yok etmeden önce tüm kapsamları kapat ve çalışanları birleştir. Aşağıdaki kontrol ve dışa aktarma sınırları bu nesneler için de geçerlidir.
+
 ## Oturum sınırları ve bellek
 
 - Kontrol işlemlerini tek bir iş parçacığından çağır. `start()` yeni kayıt açar, gerekirse varsayılan ayarlarla başlatır ve önceki ölçümleri temizler. Kaydetmek istediğin sonuçları bir sonraki `start()` öncesinde dışa aktar.

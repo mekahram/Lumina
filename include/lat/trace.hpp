@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <memory>
 
 namespace lat {
 
@@ -91,6 +92,52 @@ public:
     Scope& operator=(const Scope&) = delete;
 };
 }  // namespace profiler
+
+namespace recording {
+struct Recorder;
+struct Lane;
+}  // namespace recording
+
+/// Independent manual trace. One coordinator controls the session. Keep it
+/// alive until all scopes have closed and all workers have joined. Automatic
+/// instrumentation and LAT_SCOPE still target the default profiler.
+class Session {
+    std::unique_ptr<recording::Recorder> recorder_;
+
+public:
+    class Scope {
+        friend class Session;
+        recording::Recorder* recorder_;
+        recording::Lane* lane_ = nullptr;
+        profiler::detail::Token token_{};
+        Scope(recording::Recorder* r, const char* name, std::chrono::nanoseconds budget) noexcept;
+
+    public:
+        ~Scope();
+        Scope(const Scope&) = delete;
+        Scope& operator=(const Scope&) = delete;
+    };
+
+    /// Allocate bounded storage. Check valid() and last_error() before use.
+    explicit Session(Config config = {});
+    ~Session();
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+
+    [[nodiscard]] bool valid() const noexcept { return bool(recorder_); }
+    std::size_t storage_bytes() const noexcept;
+    bool set_thread_name(const char* name) noexcept;
+    bool start();
+    bool running() const noexcept;
+    void pause() noexcept;
+    void resume() noexcept;
+    void stop() noexcept;
+    void reset();
+    bool save(const std::string& path) const;
+
+    /// Borrow an immutable name through export. Close on the calling thread.
+    [[nodiscard]] Scope scope(const char* name, std::chrono::nanoseconds budget = {}) & noexcept;
+};
 }  // namespace lat
 
 #define LAT_TRACE_JOIN_IMPL(a, b) a##b
