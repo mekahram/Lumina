@@ -17,7 +17,8 @@ enum class ErrorCode {
     MemoryLimitExceeded,
     AllocationFailed,
     ThreadLimitExceeded,
-    IoError
+    IoError,
+    LabelCapacityExceeded
 };
 
 namespace detail {

@@ -4,6 +4,9 @@
 #include "overhead.hpp"
 #include <cstdio>
 #include <optional>
+#if defined(LAT_PLATFORM_LINUX)
+#include <sys/resource.h>
+#endif
 
 #if defined(LAT_CLOCK_X86) && !defined(_MSC_VER) && __has_include(<cpuid.h>)
 #include <cpuid.h>
@@ -57,6 +60,15 @@ struct ClockDiagnostics {
 };
 
 namespace detail {
+inline std::optional<std::uint64_t> thread_switches() noexcept {
+#if defined(LAT_PLATFORM_LINUX) && defined(RUSAGE_THREAD)
+    struct rusage usage {};
+    if (getrusage(RUSAGE_THREAD, &usage) == 0 && usage.ru_nvcsw >= 0 && usage.ru_nivcsw >= 0)
+        return static_cast<std::uint64_t>(usage.ru_nvcsw) + usage.ru_nivcsw;
+#endif
+    return {};
+}
+
 // Linux CPUFreq reports a policy value which may differ from effective frequency.
 inline std::optional<unsigned long long> scaling_frequency(int cpu) noexcept {
 #if defined(LAT_PLATFORM_LINUX)

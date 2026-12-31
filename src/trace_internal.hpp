@@ -100,6 +100,15 @@ struct Recorder {
         stopped = true;
     }
 
+    Label intern(const char* name) noexcept;
+    const char* resolve(Label label) const noexcept {
+        if (label.owner_ != registry || label.offset_ >= label_used) return nullptr;
+        return labels.get() + label.offset_;
+    }
+
+    std::uint64_t registry = 0;
+    std::unique_ptr<char[]> labels;
+    std::size_t label_used = 0;
     Config config;
     TickConverter clock{1.0};
     ticks_t origin = 0;

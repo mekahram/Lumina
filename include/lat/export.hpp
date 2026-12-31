@@ -97,6 +97,26 @@ inline void write_buckets(std::ostream& out, const Histogram<S>& h, const TickCo
     if (zeros) out << "[0.00, " << zeros << ']';
 }
 
+inline void write_quality(std::ostream& out, const MeasurementQuality& q) {
+    const auto precision = out.precision();
+    out << std::setprecision(9) << ",\n      \"quality\": {\"attempted\": " << q.attempted
+        << ", \"retained\": " << q.retained << ", \"migrated\": " << q.migrated
+        << ", \"discarded\": " << q.discarded
+        << ", \"discard_migrated\": " << (q.discard_migrated ? "true" : "false")
+        << ", \"histogram_max_relative_error\": " << q.histogram_max_relative_error;
+    if (q.estimated_clock_fraction)
+        out << ", \"estimated_clock_fraction\": " << *q.estimated_clock_fraction;
+    if (q.calibration_spread_pct)
+        out << ", \"calibration_spread_pct\": " << *q.calibration_spread_pct;
+    if (q.context_switches) out << ", \"context_switches\": " << *q.context_switches;
+    if (q.cpu_before >= 0) out << ", \"cpu_before\": " << q.cpu_before;
+    if (q.cpu_after >= 0) out << ", \"cpu_after\": " << q.cpu_after;
+    if (q.scaling_before_khz) out << ", \"scaling_before_khz\": " << *q.scaling_before_khz;
+    if (q.scaling_after_khz) out << ", \"scaling_after_khz\": " << *q.scaling_after_khz;
+    out << '}';
+    out.precision(precision);
+}
+
 constexpr double kExportPercentiles[] = {50.0, 90.0, 99.0, 99.9, 99.99};
 
 }  // namespace detail
@@ -181,6 +201,7 @@ inline bool write_profile_json(const std::vector<ProfileEntry>& entries, const T
             f << ']';
         };
         write_stats(h, total, ov);
+        if (e.quality) detail::write_quality(f, *e.quality);
         if (e.raw) {
             const auto raw = conv.to_ns(e.raw->total());
             const auto cost = std::max(0., raw - total);

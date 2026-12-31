@@ -18,6 +18,7 @@
 #include "report.hpp"
 #include "diagnostics.hpp"
 #include "warmup.hpp"
+#include "quality.hpp"
 
 namespace lat {
 
@@ -31,6 +32,7 @@ struct BenchOptions {
     long batch_target_ticks = 100;    // Minimum ticks per automatic batch.
     long max_batch = 1 << 16;         // Upper bound for automatic batching.
     WarmupOptions warmup{};
+    bool collect_system_stats = false;  // CPUFreq and thread switches around the sample loop.
 };
 
 // Store milli-ticks to retain fractional per-call times after dividing a batch.
@@ -44,6 +46,7 @@ struct BenchResult {
     long batch = 1;                     // Calls per sample.
     TickConverter conv{1.0};            // Converts milli-ticks to ns.
     WarmupResult warmup{};
+    MeasurementQuality quality{};
 };
 
 /// Calibrate once and retain all benchmark results for later comparison.
@@ -109,6 +112,17 @@ public:
         long samples = opt_.iterations / batch;
         if (samples < 1000) samples = 1000;
 
+        auto& q = r.quality;
+        q.attempted = static_cast<std::uint64_t>(samples);
+        q.discard_migrated = opt_.discard_migrated;
+        q.calibration_spread_pct = spread_;
+        const bool collect = opt_.collect_system_stats;
+        std::optional<std::uint64_t> switches;
+        if (collect) {
+            q.cpu_before = current_cpu();
+            q.scaling_before_khz = detail::scaling_frequency(q.cpu_before);
+            switches = detail::thread_switches();
+        }
         for (long i = 0; i < samples; ++i) {
             int cpu0 = current_cpu();
             ticks_t t0 = Clock::start();
@@ -125,11 +139,22 @@ public:
 #endif
             if (cpu0 != cpu1) {
                 ++r.migrated;
-                if (opt_.discard_migrated) continue;
+                if (q.discard_migrated) continue;
             }
             // Subtract the overhead once per batch before dividing.
             h.record(ov_.correct(t1 - t0) * kSubTicks / static_cast<std::uint64_t>(batch));
         }
+        if (collect) {
+            const auto end = detail::thread_switches();
+            if (switches && end && *end >= *switches) q.context_switches = *end - *switches;
+            q.cpu_after = current_cpu();
+            q.scaling_after_khz = detail::scaling_frequency(q.cpu_after);
+        }
+        q.retained = h.count();
+        q.migrated = static_cast<std::uint64_t>(r.migrated);
+        q.discarded = q.attempted - q.retained;
+        const double cost = static_cast<double>(ov_.min) * kSubTicks / batch;
+        q.estimated_clock_fraction = detail::clock_fraction(h, cost);
         results_.push_back(std::move(r));
         return results_.back();
     }
@@ -161,9 +186,28 @@ public:
                 if (r.warmup.status == WarmupStatus::LimitReached) reason = "limit reached";
                 std::fprintf(out, "  Warmup %ld calls (%s)\n", r.warmup.iterations, reason);
             }
+            const auto& q = r.quality;
+            std::fprintf(out, "  Quality %llu/%llu samples | %llu discarded | histogram <= %.5f%%",
+                         static_cast<unsigned long long>(q.retained),
+                         static_cast<unsigned long long>(q.attempted),
+                         static_cast<unsigned long long>(q.discarded),
+                         100 * q.histogram_max_relative_error);
+            if (q.estimated_clock_fraction)
+                std::fprintf(out, " | estimated clock %.1f%%", 100 * *q.estimated_clock_fraction);
+            if (q.context_switches)
+                std::fprintf(out, " | thread switches %llu",
+                             static_cast<unsigned long long>(*q.context_switches));
+            if (q.scaling_before_khz && q.scaling_after_khz)
+                std::fprintf(out, " | CPUFreq CPU %d %llu -> CPU %d %llu kHz", q.cpu_before,
+                             *q.scaling_before_khz, q.cpu_after, *q.scaling_after_khz);
+            if (!q.retained)
+                std::fprintf(out, " | no samples retained");
+            else if (q.retained < 10000)
+                std::fprintf(out, " | fewer than 10000 samples for p99.99");
+            std::fputc('\n', out);
             if (r.migrated)
                 std::fprintf(out, "%-26s ^ %ld ornek cekirdek degistirdi%s\n", "", r.migrated,
-                             opt_.discard_migrated ? " (atildi)" : "");
+                             q.discard_migrated ? " (atildi)" : " (tutuldu)");
         }
         if (results_.empty()) return;
         // All results are already corrected and stored in milli-ticks.
@@ -173,6 +217,7 @@ public:
             std::string label =
                 r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
             entries.push_back({label, std::move(copy)});
+            entries.back().quality = std::make_unique<MeasurementQuality>(r.quality);
         }
         write_profile_from_env(
             entries, results_.front().conv, 0,

@@ -34,11 +34,20 @@ int main() {
     CHECK(!recorder::save("trace-limits.json") && last_error() == ErrorCode::InvalidState);
     CHECK(!lat::set_thread_name("early") && last_error() == ErrorCode::InvalidState);
 
+    CHECK(!lat::register_label("early") && last_error() == ErrorCode::InvalidState);
     const lat::Config config{1, 3, 2, 16};
+    const auto estimate = lat::estimate_storage(config);
+    CHECK(estimate.fits() && estimate.total_bytes == estimate.per_thread_bytes);
+    CHECK(last_error() == ErrorCode::InvalidState);
+    auto overflow = config;
+    overflow.label_bytes = std::numeric_limits<std::size_t>::max();
+    CHECK(!lat::estimate_storage(overflow).fits());
+    CHECK(lat::estimate_storage(overflow).total_bytes == 0);
     for (auto field : {&lat::Config::max_threads, &lat::Config::max_functions,
                        &lat::Config::max_stack_depth, &lat::Config::events_per_thread}) {
         auto invalid = config;
         invalid.*field = 0;
+        CHECK(lat::estimate_storage(invalid).error == ErrorCode::InvalidConfig);
         CHECK(!lat::initialize(invalid) && last_error() == ErrorCode::InvalidConfig);
         if (sizeof(std::size_t) > 4 && field != &lat::Config::events_per_thread) {
             invalid.*field = std::numeric_limits<std::size_t>::max();
@@ -48,7 +57,8 @@ int main() {
 
     CHECK(lat::initialize(config));
     const auto bytes = recorder::storage_bytes();
-    CHECK(bytes > 0);
+    CHECK(!lat::register_label("none") && last_error() == ErrorCode::LabelCapacityExceeded);
+    CHECK(bytes == estimate.total_bytes && bytes > 0);
     // Fit the lane and function table but exhaust the budget on frames.
     for (auto field : {&lat::Config::max_functions, &lat::Config::max_stack_depth}) {
         auto impossible = config;
@@ -61,8 +71,12 @@ int main() {
     tight.memory_limit = bytes;
     CHECK(lat::initialize(tight));
     --tight.memory_limit;
+    const auto shortfall = lat::estimate_storage(tight);
+    CHECK(!shortfall.fits() && shortfall.total_bytes == bytes);
+    CHECK(shortfall.error == ErrorCode::MemoryLimitExceeded);
     CHECK(!lat::initialize(tight) && last_error() == ErrorCode::MemoryLimitExceeded);
     tight.events_per_thread = std::numeric_limits<std::size_t>::max();
+    CHECK(!lat::estimate_storage(tight).fits() && lat::estimate_storage(tight).total_bytes == 0);
     CHECK(!lat::initialize(tight) && last_error() == ErrorCode::MemoryLimitExceeded);
     CHECK(recorder::storage_bytes() == bytes);
 

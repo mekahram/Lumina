@@ -38,11 +38,17 @@ int main() {
     c.max_functions = 8;
     c.events_per_thread = 3;
     c.max_stack_depth = 2;
+    c.label_bytes = 14;
     c.memory_limit = 100;
     CHECK(!lat::initialize(c));
     CHECK(lat::last_error() == lat::ErrorCode::MemoryLimitExceeded);
     c.memory_limit = 160000;  // Two histograms per slot (raw and corrected).
     CHECK(lat::initialize(c));
+    const auto storage = lat::estimate_storage(c);
+    CHECK(storage.fits() && storage.total_bytes == lat::profiler::storage_bytes());
+    CHECK(storage.total_bytes == c.max_threads * storage.per_thread_bytes + c.label_bytes);
+    const auto global_label = lat::register_label("global");
+    CHECK(global_label);
     CHECK(lat::profiler::storage_bytes() <= c.memory_limit);
     CHECK(lat::set_thread_name("Main"));
     CHECK(lat::profiler::start());
@@ -114,7 +120,19 @@ int main() {
     CHECK(!invalid.valid() && lat::last_error() == lat::ErrorCode::InvalidConfig);
     lat::Session a(c), b(c);
     CHECK(a.valid() && b.valid() && a.storage_bytes() == lat::profiler::storage_bytes());
+    CHECK(!invalid.register_label("bad") && lat::last_error() == lat::ErrorCode::InvalidState);
+    CHECK(!a.register_label(nullptr) && lat::last_error() == lat::ErrorCode::InvalidConfig);
+    CHECK(!a.register_label(""));
+    char input[] = "decode";
+    const auto decode = a.register_label(input);
+    input[0] = 'X';
+    const auto encode = a.register_label("encode");
+    CHECK(decode && encode);
+    CHECK(!a.register_label("over") && lat::last_error() == lat::ErrorCode::LabelCapacityExceeded);
+    const auto repeated = a.register_label("decode");
+    CHECK(repeated && b.register_label("other"));
     CHECK(a.start() && b.start() && lat::profiler::start());
+    CHECK(!a.register_label("decode") && lat::last_error() == lat::ErrorCode::InvalidState);
     CHECK(!a.start() && !a.save("bad.json"));
     forbid_allocations = true;
     {
@@ -145,6 +163,7 @@ int main() {
 #endif
         registered = a.set_thread_name("worker-a") && b.set_thread_name("worker-b");
         auto first = a.scope("worker_alpha");
+        auto shared = a.scope(decode);
         auto second = b.scope("worker_beta");
     }).join();
     CHECK(registered);
@@ -159,6 +178,7 @@ int main() {
     auto global = saved("default.json");
     CHECK(alpha.find("worker_alpha") != std::string::npos);
     CHECK(alpha.find("worker-a") != std::string::npos);
+    CHECK(alpha.find("decode") != std::string::npos);
     for (auto key : {"alpha_only", "worker_beta", "unregistered"})
         CHECK(alpha.find(key) == std::string::npos);
     for (auto key : {"beta_only", "beta_inner", "worker_beta", "worker-b"})
@@ -167,5 +187,39 @@ int main() {
     CHECK(beta.find("default_only") == std::string::npos);
     CHECK(global.find("default_only") != std::string::npos);
     CHECK(global.find("alpha") == std::string::npos && global.find("beta") == std::string::npos);
+    CHECK(a.start() && lat::profiler::start());
+    forbid_allocations = true;
+    {
+        auto wrong = a.scope(global_label);
+        auto first = a.scope(decode);
+        auto second = a.scope(encode, 10us);
+        LAT_SCOPE(global_label);
+        LAT_SCOPE(decode);
+    }
+    { auto third = a.scope(repeated); }
+    forbid_allocations = false;
+    a.stop();
+    lat::profiler::stop();
+    CHECK(a.save("owned.json") && lat::profiler::save("owned-default.json"));
+    const auto owned = saved("owned.json");
+    CHECK(owned.find("\"name\":\"decode\"") != std::string::npos);
+    CHECK(owned.find("\"calls\":2,") != std::string::npos);
+    CHECK(owned.find("\"budget_ns\":10000,") != std::string::npos);
+    CHECK(owned.find("Xecode") == std::string::npos && owned.find("global") == std::string::npos);
+    CHECK(owned.find("\"dropped\":0,") != std::string::npos);
+    auto normal = saved("owned-default.json");
+    CHECK(normal.find("global") != std::string::npos && normal.find("decode") == std::string::npos);
+
+    // A new pool may reuse an offset, but cannot accept an old handle.
+    CHECK(lat::initialize(c));
+    const auto replacement = lat::register_label("new");
+    CHECK(replacement && lat::profiler::start());
+    { LAT_SCOPE(global_label); }
+    { LAT_SCOPE(replacement); }
+    lat::profiler::stop();
+    CHECK(lat::profiler::save("new.json"));
+    const auto fresh = saved("new.json");
+    CHECK(fresh.find("\"name\":\"new\"") != std::string::npos);
+    CHECK(fresh.find("\"calls\":1,") != std::string::npos);
     return 0;
 }
