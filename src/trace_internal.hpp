@@ -74,6 +74,7 @@ struct Frame {
     const void* fn = nullptr;  // Keep identity even if the function table is full.
 };
 struct alignas(64) Lane {
+    std::atomic<std::uint64_t> owner{0};
     char name[64]{};
     IndexEntry* index = nullptr;
     Slot* slots = nullptr;
@@ -84,6 +85,21 @@ struct alignas(64) Lane {
     Resolver resolver = nullptr;
 };
 struct Recorder {
+    // Odd epochs record. Each transition invalidates open spans.
+    std::atomic<std::uint64_t> epoch{0};
+    bool stopped = true;
+    bool running() const noexcept { return (epoch.load(std::memory_order_acquire) & 1) != 0; }
+    void pause() noexcept {
+        if (running()) epoch.fetch_add(1);
+    }
+    void resume() noexcept {
+        if (!stopped && !running()) epoch.fetch_add(1);
+    }
+    void stop() noexcept {
+        pause();
+        stopped = true;
+    }
+
     Config config;
     TickConverter clock{1.0};
     ticks_t origin = 0;

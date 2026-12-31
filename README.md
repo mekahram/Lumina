@@ -144,6 +144,8 @@ int main() {
 }
 ```
 
+Aynı süreçte ayrı kayıt dosyaları ve bağımsız başlatma, durdurma ve sıfırlama işlemleri için [`lat::Session` örneğini](docs/sessions.md#bağımsız-oturumlar) incele.
+
 ```sh
 python3 tools/plot_profile.py session.lat -o session.html
 python3 tools/plot_profile.py session.lat --kind perfetto -o perfetto.json
@@ -472,6 +474,35 @@ const auto packet_us = stages.total(2).us();
 | Toplu ölçüm | [batch_demo](examples/batch_demo.cpp) | `batch = 1` tek çağrı, `0` otomatik, daha büyük değerler sabit grup boyutudur. Gruplama kısa işleri ölçmeyi kolaylaştırır, kuyruk gecikmelerini ortalamaya katabilir. |
 | Sabit hızda trafik | [co_demo](examples/co_demo.cpp) | `lat::run_at_rate` ile hizmet süresini planlanan başlangıçtan itibaren yanıt süresiyle karşılaştır. `record_corrected` ile bilinen aralığa göre histogramı düzeltebilirsin. |
 | Zaman serisi | [timeseries_demo](examples/timeseries_demo.cpp) | `lat::TimeSeries<>` ve `lat::report_timeseries` ile gecikmedeki sıçramaları zaman dilimlerine ayır. |
+
+### Saat bilgisi ve adaptif ısınma
+
+```cpp
+#include <lat/lat.hpp>
+
+int main() {
+    lat::BenchOptions options;
+    options.warmup.mode = lat::WarmupMode::Adaptive;
+    options.warmup.min_iterations = 10000;
+    options.warmup.max_iterations = 200000;
+    lat::Bench bench(options);
+    std::uint64_t x = 1;
+    const auto& result = bench.run("step", [&] {
+        x = x * 3 + 1;
+        lat::do_not_optimize(x);
+    });
+    bench.report();
+    return result.warmup.status == lat::WarmupStatus::InvalidOptions;
+}
+```
+
+Varsayılan `Fixed` modunda `warmup_iterations` geçerlidir. `Adaptive` modunda her pencere dokuz bloğun ortanca süresini kullanır. Varsayılan ayarlarda blok başına 128 çağrı yapılır. En az 10.000 çağrı sonrasında arka arkaya beş pencerenin en büyük ve en küçük medyanı arasındaki fark en küçüğün %2’sini aşmıyorsa ısınma biter. Bu kontrol iş yükünün sürelerini izler. CPU frekansı veya sıcaklığı yine değişebilir.
+
+`result.warmup.iterations` sadece ısınma çağrılarını sayar. Otomatik grup boyutu seçimi ve ölçüm ayrıca çalışır. `Stable` kararlılığı, `LimitReached` üst sınıra ulaşıldığını gösterir. Geçersiz ayarlarda `InvalidOptions` döner, ısınma atlanır ve ölçüm devam eder.
+
+`bench.diagnostics()` saat kaynağını, bir tikin süresini, sayaç hızını, minimum okuma maliyetini ve sabitlenen CPU’yu verir. Kalibrasyon yapıldığında `calibration_spread_pct` en yüksek ve en düşük hız farkının medyana oranını yüzde olarak gösterir. `clock_ghz` zaman sayacına aittir. Linux'ta okunabilirse `scaling_cur_khz` rapor anındaki CPU için CPUFreq değerini verir. Bu değer ölçüm boyunca gerçekleşen çekirdek hızından farklı olabilir. Desteklenmeyen alanlar boş kalır.
+
+x86 üzerinde `lat::clock_capabilities()` ile `Bench` oluşturmadan önce invariant TSC ve RDTSCP desteğini sorgulayabilirsin. Kontrol saat seçimini değiştirmez. RDTSCP desteklenmiyorsa tüm hedefleri `LAT_FORCE_CHRONO` ile derle.
 
 ### Sırada bekleme süresi
 

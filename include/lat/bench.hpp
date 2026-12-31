@@ -16,6 +16,8 @@
 #include "histogram.hpp"
 #include "overhead.hpp"
 #include "report.hpp"
+#include "diagnostics.hpp"
+#include "warmup.hpp"
 
 namespace lat {
 
@@ -28,6 +30,7 @@ struct BenchOptions {
     long batch = 1;                   // Calls per sample. Zero selects automatic batching.
     long batch_target_ticks = 100;    // Minimum ticks per automatic batch.
     long max_batch = 1 << 16;         // Upper bound for automatic batching.
+    WarmupOptions warmup{};
 };
 
 // Store milli-ticks to retain fractional per-call times after dividing a batch.
@@ -40,6 +43,7 @@ struct BenchResult {
     long migrated = 0;                  // Samples that changed CPU.
     long batch = 1;                     // Calls per sample.
     TickConverter conv{1.0};            // Converts milli-ticks to ns.
+    WarmupResult warmup{};
 };
 
 /// Calibrate once and retain all benchmark results for later comparison.
@@ -48,11 +52,24 @@ public:
     explicit Bench(BenchOptions opt = {}) : opt_(opt) {
         pinned_cpu_ = prepare_measurement_thread(opt_.pin_cpu);
         prefer_performance_cores();
-        conv_ = calibrate();
+        const auto calibration = calibrate_clock(std::chrono::milliseconds(100));
+        conv_ = calibration.converter;
+        if (calibration.trials > 1 && conv_.ticks_per_ns() > 0) {
+            const auto range = calibration.highest - calibration.lowest;
+            spread_ = 100.0 * range / conv_.ticks_per_ns();
+        }
         ov_ = measure_overhead();
     }
 
     int pinned_cpu() const noexcept { return pinned_cpu_; }
+
+    /// Read CPU information on demand, outside the benchmark loop.
+    ClockDiagnostics diagnostics() const {
+        auto info = clock_diagnostics(conv_, ov_);
+        info.pinned_cpu = pinned_cpu_;
+        info.calibration_spread_pct = spread_;
+        return info;
+    }
 
     BenchOptions& options() noexcept { return opt_; }
     const TickConverter& converter() const noexcept { return conv_; }
@@ -80,14 +97,12 @@ public:
 
     /// The returned reference remains valid across later runs on this Bench.
     template <class F> const BenchResult& run(std::string name, F&& fn) {
-        for (long i = 0; i < opt_.warmup_iterations; ++i) {
-            fn();
-            clobber_memory();
-        }
+        const auto warm = detail::warmup(fn, opt_.warmup, opt_.warmup_iterations);
 
         const long batch = choose_batch(fn);
         BenchResult r{std::move(name), std::make_unique<Histogram<>>(), 0, batch,
                       TickConverter(conv_.ticks_per_ns() * static_cast<double>(kSubTicks))};
+        r.warmup = warm;
         Histogram<>& h = *r.hist;
 
         // Collect at least 1000 samples even for a smaller iteration budget.
@@ -124,11 +139,28 @@ public:
                                                : "no pin applied by Bench";
         std::fprintf(out, "\n== lat bench | saat: %s, %.3f GHz | vergi %.1f ns dusuldu | %s ==\n",
                      Clock::name, conv_.ghz(), conv_.to_ns(ov_.min), affinity.c_str());
+        const auto info = diagnostics();
+        std::fprintf(out, "Clock tick %.4f ns | CPU at report %d", info.tick_ns, info.cpu);
+        if (info.calibration_spread_pct)
+            std::fprintf(out, " | calibration spread %.4f%%", *info.calibration_spread_pct);
+        const auto invariant = info.capabilities.invariant_tsc;
+        if (invariant) std::fprintf(out, " | invariant TSC %s", *invariant ? "yes" : "no");
+        if (info.capabilities.rdtscp)
+            std::fprintf(out, " | RDTSCP %s", *info.capabilities.rdtscp ? "yes" : "no");
+        if (info.scaling_cur_khz)
+            std::fprintf(out, " | CPUFreq policy %llu kHz", *info.scaling_cur_khz);
+        std::fputc('\n', out);
         print_header(out);
         for (auto& r : results_) {
             std::string label =
                 r.batch > 1 ? r.name + " [x" + std::to_string(r.batch) + "]" : r.name;
             print_row(label.c_str(), summarize(*r.hist, r.conv), out);
+            if (r.warmup.status != WarmupStatus::Fixed) {
+                const char* reason = "invalid options, skipped";
+                if (r.warmup.status == WarmupStatus::Stable) reason = "stable";
+                if (r.warmup.status == WarmupStatus::LimitReached) reason = "limit reached";
+                std::fprintf(out, "  Warmup %ld calls (%s)\n", r.warmup.iterations, reason);
+            }
             if (r.migrated)
                 std::fprintf(out, "%-26s ^ %ld ornek cekirdek degistirdi%s\n", "", r.migrated,
                              opt_.discard_migrated ? " (atildi)" : "");
@@ -154,6 +186,7 @@ private:
     TickConverter conv_{1.0};
     Overhead ov_;
     int pinned_cpu_ = -1;
+    std::optional<double> spread_;
     std::deque<BenchResult> results_;
 };
 
