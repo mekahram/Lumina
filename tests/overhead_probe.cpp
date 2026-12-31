@@ -11,6 +11,8 @@ int main() {
     lat::Histogram<> hist;
     std::uint64_t tick = 0;
     bench.run("histogram.record", [&] { hist.record(++tick); });
+    // Keep bucket updates observable outside the timed loop, even when only count() is read.
+    lat::do_not_optimize(&hist);
     bench.run("manual scope", [] { LAT_SCOPE("probe"); });
     bench.report();
     return hist.count() == 0;
