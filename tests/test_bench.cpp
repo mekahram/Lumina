@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <sstream>
 
 static int failures = 0;
 #define CHECK(cond)                                                                                \
@@ -46,6 +47,11 @@ int main() {
             x = (x ^ (x >> 29)) * 6364136223846793005ULL;
         lat::do_not_optimize(x);
     });
+    CHECK(!r.quality.context_switches && !r.quality.scaling_before_khz);
+    CHECK(r.quality.attempted == 20000 && r.quality.retained == r.hist->count());
+    CHECK(r.quality.discarded == r.quality.migrated && r.quality.discard_migrated);
+    CHECK(r.quality.calibration_spread_pct == info.calibration_spread_pct);
+    CHECK(r.quality.histogram_max_relative_error == lat::Histogram<>::kMaxRelativeError);
     CHECK(r.batch == 1);  // varsayılan: tek tek (latency)
     CHECK(r.hist->count() + static_cast<std::uint64_t>(r.migrated) == 20000);
     double p50 = r.conv.to_ns(r.hist->percentile(50));
@@ -89,8 +95,31 @@ int main() {
     // Elle batch: 1000 örnek x 8 çağrı.
     b.options().batch = 8;
     b.options().iterations = 8000;
+    b.options().collect_system_stats = true;
     long c2 = 0;
     const auto& r8 = b.run("batch8", [&] { ++c2; });
+    b.options().collect_system_stats = false;
+    CHECK(r8.quality.attempted == 1000);
+    if (r8.hist->count() && b.overhead().min) CHECK(r8.quality.estimated_clock_fraction);
+    CHECK(r8.quality.estimated_clock_fraction ==
+          lat::detail::clock_fraction(*r8.hist, b.overhead().min * 125.0));
+    if (lat::detail::thread_switches()) CHECK(r8.quality.context_switches.has_value());
+    auto empty = std::make_unique<lat::Histogram<>>();
+    CHECK(!lat::detail::clock_fraction(*empty, 10));
+    empty->record(0);
+    CHECK(!lat::detail::clock_fraction(*empty, 0));
+    CHECK(lat::detail::clock_fraction(*empty, 10) == 1.);
+    empty->record(20);
+    CHECK(lat::detail::clock_fraction(*empty, 10) == 0.5);
+    std::ostringstream json;
+    lat::detail::write_quality(json, r.quality);
+    CHECK(json.str().find("\"attempted\": 20000") != std::string::npos);
+    CHECK(json.str().find("\"discard_migrated\": true") != std::string::npos);
+    CHECK(json.str().find("\"context_switches\"") == std::string::npos);
+    lat::MeasurementQuality zero;
+    zero.context_switches = 0;
+    lat::detail::write_quality(json, zero);
+    CHECK(json.str().find("\"context_switches\": 0") != std::string::npos);
     CHECK(c2 == b.options().warmup_iterations + 8000);
     CHECK(r8.batch == 8 && r8.hist->count() + static_cast<std::uint64_t>(r8.migrated) == 1000);
 
@@ -154,6 +183,48 @@ int main() {
     b.report();
 
 #if defined(__linux__)
+    // Force a migration in each run, then change the policy before reporting.
+    cpu_set_t cpus;
+    if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0 && CPU_COUNT(&cpus) >= 2) {
+        int first = 0;
+        while (!CPU_ISSET(first, &cpus))
+            ++first;
+        int second = first + 1;
+        while (!CPU_ISSET(second, &cpus))
+            ++second;
+        lat::BenchOptions policy;
+        policy.pin_cpu = first;
+        policy.iterations = 1000;
+        policy.warmup_iterations = 0;
+        lat::Bench runs(policy);
+        const auto& dropped = runs.run("drop", [&] { lat::pin_to_cpu(second); });
+        runs.options().discard_migrated = false;
+        const auto& kept = runs.run("keep", [&] { lat::pin_to_cpu(first); });
+        CHECK(dropped.migrated == 1 && dropped.hist->count() == 999);
+        CHECK(kept.migrated == 1 && kept.hist->count() == 1000);
+        CHECK(dropped.quality.discarded == 1 && dropped.quality.discard_migrated);
+        CHECK(kept.quality.discarded == 0 && !kept.quality.discard_migrated);
+        CHECK(kept.quality.migrated == 1 && kept.quality.retained == 1000);
+        for (bool discard : {true, false}) {
+            runs.options().discard_migrated = discard;
+            auto* file = std::tmpfile();
+            CHECK(file);
+            if (!file) continue;
+            runs.report(file);
+            std::rewind(file);
+            std::string output;
+            char line[512];
+            while (std::fgets(line, sizeof(line), file))
+                output += line;
+            std::fclose(file);
+            const auto note = output.find("(atildi)");
+            CHECK(note != std::string::npos && note < output.find("keep"));
+            CHECK(output.rfind("(atildi)") == note);
+            CHECK(output.find("999/1000 samples | 1 discarded") != std::string::npos);
+            CHECK(output.find("1000/1000 samples | 0 discarded") != std::string::npos);
+        }
+        CHECK(sched_setaffinity(0, sizeof(cpus), &cpus) == 0);
+    }
     CHECK(!lat::pin_to_cpu(-1));
     CHECK(!lat::pin_to_cpu(CPU_SETSIZE));
     // A container's CPU set may exclude CPU 0. The running CPU is allowed.

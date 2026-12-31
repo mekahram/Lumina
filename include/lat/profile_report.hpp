@@ -9,6 +9,7 @@
 #include "clock.hpp"
 #include "histogram.hpp"
 #include "detail/nested.hpp"
+#include "quality.hpp"
 
 namespace lat {
 
@@ -19,6 +20,7 @@ struct ProfileEntry {
     std::vector<ticks_t> samples{};
     std::unique_ptr<Histogram<>> raw{};
     detail::TimingTotals timing{};
+    std::unique_ptr<MeasurementQuality> quality{};
 };
 
 namespace detail {

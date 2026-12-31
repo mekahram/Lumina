@@ -16,12 +16,42 @@ struct Config {
     std::size_t max_stack_depth = 64;
     std::size_t events_per_thread = 8192;
     std::size_t memory_limit = 16 * 1024 * 1024;
+    std::size_t label_bytes = 0;  // One shared pool per recorder, including NUL terminators.
+};
+
+struct StorageEstimate {
+    std::size_t per_thread_bytes = 0;
+    std::size_t total_bytes = 0;  // Zero for invalid capacities or arithmetic overflow.
+    ErrorCode error = ErrorCode::Success;
+    [[nodiscard]] bool fits() const noexcept { return error == ErrorCode::Success; }
+};
+
+/// Calculate recorder array sizes without allocating or changing last_error().
+[[nodiscard]] StorageEstimate estimate_storage(Config config = {}) noexcept;
+
+namespace recording {
+struct Recorder;
+struct Lane;
+}  // namespace recording
+
+/// A handle belongs to one initialized recorder and survives capture resets.
+class Label {
+    friend struct recording::Recorder;
+    std::uint64_t owner_ = 0;
+    std::size_t offset_ = 0;
+    Label(std::uint64_t owner, std::size_t offset) : owner_(owner), offset_(offset) {}
+
+public:
+    Label() = default;
+    explicit operator bool() const noexcept { return owner_ != 0; }
 };
 
 // Control operations run on one coordinator. Initialize, start, reset and save
 // require quiescent workers. Prepare each worker before real-time processing.
 /// Allocate bounded recording buffers. Inspect last_error() on failure.
 bool initialize(Config config = {});
+/// Copy a nonempty C string while stopped. Repeated names share one entry.
+[[nodiscard]] Label register_label(const char* name) noexcept;
 /// Register the caller and copy a UTF-8 prefix of at most 63 bytes.
 bool set_thread_name(const char* name) noexcept;
 
@@ -87,16 +117,12 @@ class Scope {
 
 public:
     explicit Scope(const char* name, std::chrono::nanoseconds budget = {}) noexcept;
+    explicit Scope(Label label, std::chrono::nanoseconds budget = {}) noexcept;
     ~Scope();
     Scope(const Scope&) = delete;
     Scope& operator=(const Scope&) = delete;
 };
 }  // namespace profiler
-
-namespace recording {
-struct Recorder;
-struct Lane;
-}  // namespace recording
 
 /// Independent manual trace. One coordinator controls the session. Keep it
 /// alive until all scopes have closed and all workers have joined. Automatic
@@ -126,6 +152,7 @@ public:
 
     [[nodiscard]] bool valid() const noexcept { return bool(recorder_); }
     std::size_t storage_bytes() const noexcept;
+    [[nodiscard]] Label register_label(const char* name) noexcept;
     bool set_thread_name(const char* name) noexcept;
     bool start();
     bool running() const noexcept;
@@ -137,6 +164,7 @@ public:
 
     /// Borrow an immutable name through export. Close on the calling thread.
     [[nodiscard]] Scope scope(const char* name, std::chrono::nanoseconds budget = {}) & noexcept;
+    [[nodiscard]] Scope scope(Label label, std::chrono::nanoseconds budget = {}) & noexcept;
 };
 }  // namespace lat
 

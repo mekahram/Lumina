@@ -83,14 +83,55 @@ int main() {
 
 - Kurulum hatasında `valid()` değeri `false` olur. Nedeni öğrenmek için hemen `lat::last_error()` çağır. Bellek sınırı her nesneye ayrı uygulanır. Toplam dizi maliyeti için `storage_bytes()` değerlerini topla.
 - `start()` çağrısını yapan iş parçacığı bir yuva kullanır. Her ek çalışan gerçek zamanlı bölüme girmeden önce kullanacağı her oturumda `session.set_thread_name("worker")` çağırmalı. `LAT_REALTIME_SAFE` ile kayıtsız çalışanın kapsamı reddedilir. Diğer derlemelerde ilk kapsam otomatik kayıt yapabilir. Yuva araması en fazla `max_threads` girdiyi tarar. Çalışan havuzu değişince yeni bir nesne oluştur.
-- Kapsamı açan iş parçacığında kapat. Etiket metnini dışa aktarma bitene kadar değiştirme veya serbest bırakma. Oturumu yok etmeden önce tüm kapsamları kapat ve çalışanları birleştir. Aşağıdaki kontrol ve dışa aktarma sınırları bu nesneler için de geçerlidir.
+- Kapsamı açan iş parçacığında kapat. Ödünç alınan etiket metnini dışa aktarma bitene kadar değiştirme veya serbest bırakma. Oturumu yok etmeden önce tüm kapsamları kapat ve çalışanları birleştir. Aşağıdaki kontrol ve dışa aktarma sınırları bu nesneler için de geçerlidir.
+
+## Bellek tahmini ve kayıtlı etiketler
+
+`lat::estimate_storage(config)` kalibrasyon yapmadan ve bellek ayırmadan hedef platformdaki kayıt dizilerinin boyutunu hesaplar. `per_thread_bytes` bir çalışanın yuvasını, indeksini, fonksiyon tablolarını, çağrı yığınını ve olay tamponunu kapsar. Toplam ihtiyaç `max_threads * per_thread_bytes + label_bytes` kadardır. Bu hesap `lat::initialize()` ve `lat::Session` ile ortaktır. Klasik Mod B, ayırıcı ek yükü, yönetim nesneleri ve rapor yazarken kullanılan geçici bellek bu toplama dahil değildir.
+
+```cpp
+#include <lat/lat.hpp>
+#include <cstdio>
+#include <string>
+
+int main() {
+    lat::Config config;
+    config.label_bytes = 1024;
+    const auto required = lat::estimate_storage(config);
+    std::printf("%zu bytes per worker, %zu total\n",
+                required.per_thread_bytes, required.total_bytes);
+    if (!required.fits()) return 1;
+
+    lat::Session session(config);
+    if (!session.valid() || session.storage_bytes() != required.total_bytes) return 2;
+    std::string name = "decode";
+    const auto decode = session.register_label(name.c_str());
+    if (!decode) return 3;
+    name.clear();
+    if (!session.start()) return 4;
+    {
+        auto scope = session.scope(decode, std::chrono::microseconds(50));
+        // Decode one packet.
+    }
+    session.stop();
+    return !session.save("decode.json");
+}
+```
+
+`fits()` kapasitelerin geçerli ve toplamın `memory_limit` içinde olduğunu gösterir. Yetersiz bütçede `error` alanı `MemoryLimitExceeded` olur ve hesaplanabilen `total_bytes` gerekli bütçeyi verir. Aritmetik taşmada aynı hata ile boyutlar sıfır döner. Geçersiz kapasitede `InvalidConfig` döner. Tahmin `last_error()` değerini değiştirmez. Kurulumda bellek ayırma yine başarısız olabilir.
+
+**Etiket ömrü.** Sabit dizeler için mevcut `scope("decode")` kullanımını sürdürebilirsin. Metin değişecek veya silinecekse önceden kaydet. Varsayılan kayıtçı için `lat::initialize(config)` sonrasında `auto decode = lat::register_label("decode");` kullan ve başarılıysa kayıt sırasında `LAT_SCOPE(decode);` ile ölç. `LAT_SCOPE_BUDGET` da aynı etiketi kabul eder.
+
+- Havuz varsayılan olarak 0 bayttır. `label_bytes` oturum başına bir kez ayrılır. Her benzersiz C dizesi sonlandırıcı dahil yer kaplar. Örneğin `decode` 7 bayt kullanır. Aynı metni tekrar kaydetmek ek yer tüketmez.
+- Etiketleri koordinatör üzerinden çalışanlar beklerken, ilk `start()` öncesinde veya `stop()` sonrasında kaydet. Duraklatma yeterli olmaz. Başarısız kayıtta etiket boş döner. `lat::last_error()` havuz doluysa `LabelCapacityExceeded`, ad boş veya null ise `InvalidConfig`, kayıtçı hazır değilse veya oturum açıksa `InvalidState` bildirir.
+- Çalışanlar aynı etiketi paylaşabilir. Kapsam girişinde etiket havuzundaki metinler taranmaz. Etiketler `reset()` ve yeni yakalamalar boyunca korunur. Havuzun ömrü oturumla veya varsayılan kayıtçının yeniden başarılı şekilde kurulmasıyla sona erer. Eski, boş veya başka kayıtçıya ait bir etiketle açılan kapsam ölçüm üretmez.
 
 ## Oturum sınırları ve bellek
 
 - Kontrol işlemlerini tek bir iş parçacığından çağır. `start()` yeni kayıt açar, gerekirse varsayılan ayarlarla başlatır ve önceki ölçümleri temizler. Kaydetmek istediğin sonuçları bir sonraki `start()` öncesinde dışa aktar.
 - `pause()` ve `resume()` ölçümü geçici olarak durdurup sürdürür. `reset()` veriyi siler ve etkinlik durumunu korur. Sınırı geçen açık çağrılar geçersiz sayılır. Periyot ölçümü ilk yeni tikte tekrar başlar.
 - `stop()` kaydı kapatır. Çalışanları bekleme noktasına getir veya birleştir. `initialize()`, `start()`, `reset()` ve `save()` sırasında kayıt alanlarına başka iş parçacığı erişmemeli. `save()` yalnızca duraklatılmış ya da kapalı kayıtta çalışır.
-- Her çalışan kendi `set_thread_name()` çağrısını yapar. Adın en fazla 63 baytı kopyalanır. Son UTF-8 karakteri sığmazsa tamamı atlanır. Kapsam ve metrik etiketleri adresle ayırt edilir. Aynı ölçüm için sabit adresli, kayıt dışa aktarılana kadar yaşayan bir dize kullan. Yeni çalışanlarla farklı bir havuz kurarken `stop()` ardından yeniden `initialize()` çağır. Ayrılan iş parçacığı yuvaları `reset()` ile geri verilmez.
+- Her çalışan kendi `set_thread_name()` çağrısını yapar. Adın en fazla 63 baytı kopyalanır. Son UTF-8 karakteri sığmazsa tamamı atlanır. Ödünç alınan kapsam ve metrik etiketleri adresle ayırt edilir. Aynı ölçüm için sabit adresli, kayıt dışa aktarılana kadar yaşayan bir dize kullan. Yeni çalışanlarla farklı bir havuz kurarken `stop()` ardından yeniden `initialize()` çağır. Ayrılan iş parçacığı yuvaları `reset()` ile geri verilmez.
 - Varsayılan sınırlar 8 iş parçacığı, her birinde 128 fonksiyon veya bütçe çeşidi, 64 seviye ve 8192 olaydır. `memory_limit` önceden ayrılan kayıt dizilerini sınırlar. Kalibrasyon, ayırıcı ek yükü, uygulama ve dışa aktarma belleği bu sayıya dahil değildir. `profiler::storage_bytes()` dizi boyutlarını döndürür.
 - `LAT_REALTIME_SAFE=ON` gerçek zamanlı bölümden önce kayıt belleğini hazırlar ve Mod B'nin eski otomatik kaydını kapatır. Önce `initialize()` çağır ve her çalışanı kaydet. Ölçüm sırasında kayıt yolu dinamik ayırma, mutex ve dosya erişimi kullanmaz. Saat ve CPU okumanın maliyetini hedefte doğrula. Donanımsal gerçek zaman garantisi vermez. Dosya yazma, sayaç kurma, kilit ve uygulamanın kendi bellek tahsisi gerçek zamanlı kayıt yolunun dışındadır.
 

@@ -68,16 +68,17 @@ int main() {
     fail_at = 1;
     CHECK(!rec::start() && lat::last_error() == lat::ErrorCode::AllocationFailed);
     CHECK(!rec::running() && !rec::storage_bytes());
-    const lat::Config small{1, 6, 2, 32};
+    const lat::Config small{1, 6, 2, 32, 1024 * 1024, 32};
     CHECK(lat::initialize(small) && lat::set_thread_name("owner"));
-    CHECK(rec::start());
-    { LAT_TRACE_SCOPE("preserved"); }
+    const auto preserved = lat::register_label("preserved");
+    CHECK(preserved && rec::start());
+    { LAT_TRACE_SCOPE(preserved); }
     rec::stop();
     const auto before = capture();
     const auto bytes = rec::storage_bytes();
-    for (int i = 1; i <= 5; ++i) {
+    for (int i = 1; i <= 6; ++i) {
         fail_at = i;
-        CHECK(!lat::initialize({2, 8, 4, 64}));
+        CHECK(!lat::initialize({2, 8, 4, 64, 1024 * 1024, 64}));
         CHECK(!fail_at && lat::last_error() == lat::ErrorCode::AllocationFailed);
         CHECK(rec::storage_bytes() == bytes && capture() == before);
     }

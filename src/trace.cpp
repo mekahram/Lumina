@@ -112,19 +112,13 @@ void reset_capture(Recorder& r) {
 }
 
 bool allocate(Recorder& r, Config c) {
-    if (!c.max_threads || !c.max_functions || !c.max_stack_depth || !c.events_per_thread ||
-        c.max_threads > UINT32_MAX || c.max_functions > UINT32_MAX ||
-        c.max_stack_depth > UINT32_MAX)
-        return detail::result(ErrorCode::InvalidConfig);
-    std::size_t remaining = c.memory_limit;
-    auto reserve = [&](std::size_t n, std::size_t bytes) {
-        if (n > remaining / bytes / c.max_threads) return false;
-        remaining -= n * bytes * c.max_threads;
-        return true;
-    };
-    if (!reserve(1, sizeof(Lane)) || !reserve(c.max_functions, sizeof(Slot) + sizeof(IndexEntry)) ||
-        !reserve(c.max_stack_depth, sizeof(Frame)) || !reserve(c.events_per_thread, sizeof(Event)))
-        return detail::result(ErrorCode::MemoryLimitExceeded);
+    const auto storage = estimate_storage(c);
+    if (!storage.fits()) return detail::result(storage.error);
+    std::unique_ptr<char[]> labels;
+    if (c.label_bytes) {
+        labels.reset(new (std::nothrow) char[c.label_bytes]);
+        if (!labels) return detail::result(ErrorCode::AllocationFailed);
+    }
     std::unique_ptr<Lane[]> lanes(new (std::nothrow) Lane[c.max_threads]{});
     const auto count = c.max_threads * c.max_functions;
     std::unique_ptr<IndexEntry[]> index(new (std::nothrow) IndexEntry[count]{});
@@ -142,7 +136,12 @@ bool allocate(Recorder& r, Config c) {
     }
     prepare_measurement_thread();
     r.config = c;
-    r.bytes = c.memory_limit - remaining;
+    r.bytes = storage.total_bytes;
+    // A fresh ID prevents handles from matching a recycled address.
+    static std::atomic<std::uint64_t> next_registry{1};
+    r.registry = c.label_bytes ? next_registry.fetch_add(1, std::memory_order_relaxed) : 0;
+    r.labels = std::move(labels);
+    r.label_used = 0;
     r.clock = calibrate();
     r.clock_cost = measure_overhead().min;
     r.lanes = std::move(lanes);
@@ -248,6 +247,61 @@ void leave_frame(Recorder& r, Lane* lane, Token token, std::uint64_t value) noex
 }
 }  // namespace
 
+StorageEstimate estimate_storage(Config c) noexcept {
+    if (!c.max_threads || !c.max_functions || !c.max_stack_depth || !c.events_per_thread ||
+        c.max_threads > UINT32_MAX || c.max_functions > UINT32_MAX ||
+        c.max_stack_depth > UINT32_MAX)
+        return {0, 0, ErrorCode::InvalidConfig};
+    std::size_t per_thread = sizeof(Lane);
+    const auto add = [&](std::size_t count, std::size_t bytes) {
+        if (count > (SIZE_MAX - per_thread) / bytes) return false;
+        per_thread += count * bytes;
+        return true;
+    };
+    if (!add(c.max_functions, sizeof(Slot) + sizeof(IndexEntry)) ||
+        !add(c.max_stack_depth, sizeof(Frame)) || !add(c.events_per_thread, sizeof(Event)) ||
+        per_thread > (SIZE_MAX - c.label_bytes) / c.max_threads)
+        return {0, 0, ErrorCode::MemoryLimitExceeded};
+    const auto total = per_thread * c.max_threads + c.label_bytes;
+    const auto error = total > c.memory_limit ? ErrorCode::MemoryLimitExceeded : ErrorCode::Success;
+    return {per_thread, total, error};
+}
+
+Label recording::Recorder::intern(const char* name) noexcept {
+    if (!lanes || !stopped) {
+        detail::result(ErrorCode::InvalidState);
+        return {};
+    }
+    if (!name || !*name) {
+        detail::result(ErrorCode::InvalidConfig);
+        return {};
+    }
+    // Only the coordinator scans strings. Scopes resolve handles by offset.
+    for (std::size_t pos = 0; pos < label_used;) {
+        const char* entry = labels.get() + pos;
+        if (std::strcmp(entry, name) == 0) {
+            detail::result();
+            return Label(registry, pos);
+        }
+        pos += std::strlen(entry) + 1;
+    }
+    const auto length = std::strlen(name);
+    if (length >= config.label_bytes - label_used) {
+        detail::result(ErrorCode::LabelCapacityExceeded);
+        return {};
+    }
+    const Label label(registry, label_used);
+    std::memcpy(labels.get() + label_used, name, length + 1);
+    label_used += length + 1;
+    detail::result();
+    return label;
+}
+
+Label register_label(const char* name) noexcept {
+    Control guard;
+    return recorder.intern(name);
+}
+
 bool initialize(Config c) {
     Control guard;
     if (!recorder.stopped) return detail::result(ErrorCode::InvalidState);
@@ -307,6 +361,13 @@ std::size_t Session::storage_bytes() const noexcept {
     return recorder_ ? recorder_->bytes : 0;
 }
 
+Label Session::register_label(const char* name) noexcept {
+    Control guard;
+    if (recorder_) return recorder_->intern(name);
+    detail::result(ErrorCode::InvalidState);
+    return {};
+}
+
 bool Session::set_thread_name(const char* name) noexcept {
     Control guard;
     if (!recorder_) return detail::result(ErrorCode::InvalidState);
@@ -347,6 +408,10 @@ Session::Scope Session::scope(const char* name, std::chrono::nanoseconds budget)
     return Scope(recorder_.get(), name, budget);
 }
 
+Session::Scope Session::scope(Label label, std::chrono::nanoseconds budget) & noexcept {
+    return scope(recorder_ ? recorder_->resolve(label) : nullptr, budget);
+}
+
 Session::Scope::Scope(Recorder* r, const char* name, std::chrono::nanoseconds budget) noexcept
     : recorder_(r) {
     if (!r || !name || control) return;
@@ -369,6 +434,8 @@ namespace profiler {
 // A hook in a constructor would push a frame underneath the span it starts.
 Scope::Scope(const char* name, std::chrono::nanoseconds budget) noexcept
     : token_(detail::enter(name, budget.count() > 0 ? budget.count() : 0, detail::Kind::scope)) {}
+Scope::Scope(Label label, std::chrono::nanoseconds budget) noexcept
+    : Scope(recorder.resolve(label), budget) {}
 Scope::~Scope() {
     detail::leave(token_);
 }

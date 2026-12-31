@@ -144,7 +144,7 @@ int main() {
 }
 ```
 
-Aynı süreçte ayrı kayıt dosyaları ve bağımsız başlatma, durdurma ve sıfırlama işlemleri için [`lat::Session` örneğini](docs/sessions.md#bağımsız-oturumlar) incele.
+Aynı süreçte ayrı kayıt dosyaları ve bağımsız başlatma, durdurma ve sıfırlama işlemleri için [`lat::Session` örneğini](docs/sessions.md#bağımsız-oturumlar) incele. [Bellek tahmini ve kayıtlı etiketler](docs/sessions.md#bellek-tahmini-ve-kayıtlı-etiketler) bölümünde kayıt öncesi RAM hesabını ve geçici adları nasıl saklayacağını bulabilirsin.
 
 ```sh
 python3 tools/plot_profile.py session.lat -o session.html
@@ -503,6 +503,45 @@ Varsayılan `Fixed` modunda `warmup_iterations` geçerlidir. `Adaptive` modunda 
 `bench.diagnostics()` saat kaynağını, bir tikin süresini, sayaç hızını, minimum okuma maliyetini ve sabitlenen CPU’yu verir. Kalibrasyon yapıldığında `calibration_spread_pct` en yüksek ve en düşük hız farkının medyana oranını yüzde olarak gösterir. `clock_ghz` zaman sayacına aittir. Linux'ta okunabilirse `scaling_cur_khz` rapor anındaki CPU için CPUFreq değerini verir. Bu değer ölçüm boyunca gerçekleşen çekirdek hızından farklı olabilir. Desteklenmeyen alanlar boş kalır.
 
 x86 üzerinde `lat::clock_capabilities()` ile `Bench` oluşturmadan önce invariant TSC ve RDTSCP desteğini sorgulayabilirsin. Kontrol saat seçimini değiştirmez. RDTSCP desteklenmiyorsa tüm hedefleri `LAT_FORCE_CHRONO` ile derle.
+
+### Benchmark ölçüm kalitesi
+
+`Bench::run()` her seri için `result.quality` değerini saklar. `bench.report()` sonuçları konsola ve `LAT_OUTPUT=bench.json` ayarlandığında JSON dosyasında her serinin `quality` alanına yazar. CSV sütunları değişmez.
+
+```cpp
+#include <lat/lat.hpp>
+#include <cstdio>
+
+int main() {
+    lat::BenchOptions options;
+    options.collect_system_stats = true;
+    options.discard_migrated = false;
+    lat::Bench bench(options);
+    std::uint64_t n = 0;
+    const auto& result = bench.run("increment", [&] {
+        ++n;
+        lat::do_not_optimize(n);
+    });
+    bench.options().discard_migrated = true;  // Applies to future runs.
+    bench.report();
+    const auto& q = result.quality;
+    std::printf("%llu migrations, %llu discarded\n",
+                static_cast<unsigned long long>(q.migrated),
+                static_cast<unsigned long long>(q.discarded));
+}
+```
+
+| Alan | Nasıl yorumlanır? |
+|---|---|
+| `attempted`, `retained`, `discarded` | Denenen, histogramda tutulan ve atılan örnek sayılarıdır. Toplu ölçümde bir grup tek örnektir. Isınma ve grup boyutu seçimi sayılmaz. Hiç örnek kalmadıysa yüzdelikleri yorumlama. |
+| `migrated`, `discard_migrated` | Giriş ve çıkış CPU’su farklı örnekler ve koşuda uygulanan eleme ayarıdır. Örneğin 1.000 denemede 3 geçiş olduysa eleme açıkken 997, kapalıyken 1.000 örnek tutulur. Sonraki ayar değişiklikleri eski sonuçları etkilemez. |
+| `histogram_max_relative_error` | Histogramın bağıl hata üst sınırıdır. Varsayılan değer 0,0078125 yani %0,78125’tir. Örnek sayısı azsa özellikle yüksek yüzdelikler değişken olabilir. |
+| `estimated_clock_fraction` | Bir grup için minimum saat okuma maliyetinin, bu maliyet ile düzeltilmiş ortalama grup süresi toplamına oranıdır. Çok kısa süreler sıfıra kırpılabildiğinden sonuç yaklaşık bir değerdir. |
+| `calibration_spread_pct` | Saat kalibrasyonu denemelerinin yüzde cinsinden yayılımıdır. Saat kaynağı ve okuma maliyeti rapor başlığındadır. |
+| `context_switches` | Desteklenen Linux sistemlerinde ölçüm döngüsü boyunca çağıran iş parçacığının gönüllü ve zorunlu bağlam değişimlerinin toplamıdır. |
+| `cpu_before`, `cpu_after`, `scaling_before_khz`, `scaling_after_khz` | Döngü öncesinde ve sonrasında okunan CPU kimlikleri ve varsa Linux CPUFreq değerleridir. İki okuma arasındaki değişimleri göstermez. |
+
+Son iki satır için `collect_system_stats = true` gerekir. Bu sorgular ölçüm döngüsünün dışında yapılır. Ulaşılamayan isteğe bağlı değerler C++ tarafında boş kalır ve JSON’a eklenmez. Sıfır ölçüldüğünde sıfır raporlanır.
 
 ### Sırada bekleme süresi
 
